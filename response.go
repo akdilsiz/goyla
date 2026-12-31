@@ -2,6 +2,7 @@ package http_client
 
 import (
 	"encoding/json"
+	"reflect"
 	"uuid"
 
 	"github.com/vmihailenco/msgpack/v5"
@@ -51,8 +52,24 @@ func (m *Response) MarshallMsgpack() ([]byte, error) {
 	return msgpack.Marshal(m)
 }
 
+// UnmarshallMsgpack decodes a payload into Data, retaining explicit pointer targets.
 func (m *Response) UnmarshallMsgpack(b []byte) error {
-	return msgpack.Unmarshal(b, &m.Data)
+	if m.Data != nil {
+		target := reflect.ValueOf(*m.Data)
+		if target.Kind() == reflect.Pointer && !target.IsNil() {
+			return msgpack.Unmarshal(b, &m.Data)
+		}
+	}
+
+	// A previous decoded value is not an addressable decode target. Replace
+	// it only after a successful decode, preserving MessagePack nil as nil.
+	var data *any
+	if err := msgpack.Unmarshal(b, &data); err != nil {
+		return err
+	}
+
+	m.Data = data
+	return nil
 }
 
 func (m *Response) WithMsgPacked() *Response {

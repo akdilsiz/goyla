@@ -2,9 +2,24 @@
 
 [Quickstart](../README.md) · [Transport and TLS](transport.md)
 
-Use this client when the API returns a JSON **envelope**: a top-level object
-with metadata and a `data` field. For example, a successful create request
-might return HTTP 201 with this body:
+## Choose a response model
+
+We recommend the built-in `Response` as a general-purpose JSON envelope for
+RESTful APIs when you control the response format. It gives callers a
+consistent place to find the resource (`data`), a message (`message`), field
+errors (`errors`) and pagination metadata (`total_count`). Use HTTP status
+codes to describe the outcome of the request; `success` complements the
+status code rather than replacing it.
+
+REST does not prescribe a JSON schema. Choose the model that matches the API:
+
+| Response body | How to read it |
+| --- | --- |
+| An envelope with `success`, `data` and optional metadata | Use `NewClient` or `NewClientWithOptions`. Both return a `Client` whose methods return `*Response`. |
+| The same envelope with a known `data` type | Use `client.Copy().WithCustomResponse(&user)` to decode only `data` into `user`. |
+| A different envelope, a bare resource or a top-level array | Use `NewClientWithResponse[T]` to model the [whole response](#use-a-custom-response-model) (since `v0.2.0`). |
+
+For example, a successful create request might return HTTP 201 with this body:
 
 ```json
 {
@@ -58,10 +73,52 @@ not the outer object. For a list, pass `&users` where `users` is a `[]User`.
 A missing field can leave the destination unchanged, so use a new destination
 for each request and validate the fields your application requires.
 
+## Use a custom response model
+
+`NewClientWithResponse` requires `v0.2.0` or later.
+
+Suppose an existing API returns `{"result":{"id":42,"name":"Ada"},"cursor":"next"}`.
+The resource lives under `result`, and `cursor` belongs to the outer object.
+Select the whole model once when creating the client. Use the `User` type
+above and the logger from the [quickstart](../README.md).
+
+```go
+type UserResponse struct {
+	Result User   `json:"result"`
+	Cursor string `json:"cursor"`
+	Reason string `json:"reason"`
+}
+
+// fetchUser reads a custom envelope without going through Response.Data.
+func fetchUser(ctx context.Context, baseURL string) (*UserResponse, int, error) {
+	client, err := httpclient.NewClientWithResponse[UserResponse](
+		ctx, quietLogger{}, false, baseURL, httpclient.Options{},
+	)
+	if err != nil {
+		return nil, -1, err
+	}
+
+	return client.Copy().JSON().Get("/users/42")
+}
+```
+
+Pass `UserResponse`, not `*UserResponse`. The client has type
+`TypedClient[UserResponse]`. `Get`, `Post`, `Put`, `Patch` and `Delete` each
+return `(*UserResponse, int, error)`. `Copy()` and header configuration keep
+the same model. Use `User` for a bare resource or `[]User` for an array.
+Do not use `WithCustomResponse` to change the envelope: it only binds `data`
+on the default `Response`.
+
+For a custom model the client decodes nonempty JSON bodies into `T` even on
+HTTP 401. For example, `{"reason":"expired"}` populates `Reason`. Always
+check the status before using `Result`. An empty body returns a pointer to a
+zero value of `T`. If decoding fails, the result is `nil, -1, err`.
+
 ## Read the result in order
 
-Every HTTP method returns `(*Response, int, error)`. Check `err` before
-accessing `resp`, then check the HTTP status, then interpret the API fields.
+With the default model, every HTTP method returns `(*Response, int, error)`.
+Check `err` before accessing `resp`, then check the HTTP status, then
+interpret the API fields. The table below describes the default model.
 
 | Server or client outcome | Result |
 | --- | --- |
@@ -89,15 +146,15 @@ Use `GetErrors()` for field errors and `GetTotalCount()` for list metadata.
 - `Auth(token, secret)` sets `x-api-token` and `x-api-secret`, not a Bearer
   header. `OTC(session)` sets `x-otc-session`. Use HTTPS and attach credentials
   to a request copy, not a base shared across users.
-- `WithCustomName("catalog")` sets `Client` to `go-http-client/catalog/0.1.0`.
+- `WithCustomName("catalog")` sets `Client` to `go-http-client/catalog/0.2.0`.
   `User-Agent` also includes the operating system and architecture.
 
 ## Binary requests and MessagePack
 
 `Binary()` sets the request content type to `application/octet-stream` with a
 UTF-8 charset. It does **not** make the client return raw response bytes.
-The HTTP methods still expect a JSON envelope for nonempty bodies, except for
-the 401 case above. A bare JSON object such as `{"name":"Ada"}` does not
+The default client still expects a JSON envelope for nonempty bodies, except
+for the 401 case above. A bare JSON object such as `{"name":"Ada"}` does not
 populate `data`.
 
 For manual serialization, `NewResponse` and `NewRawResponse` create envelopes
