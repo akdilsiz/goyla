@@ -37,6 +37,9 @@ type TypedClient[T any] interface {
 	// returns an error if parsing the certificate or loading the pool fails.
 	// Keep insecureSkipVerify false: true disables normal certificate chain
 	// and hostname verification, even if a separate pin is configured.
+	// If either certificate method fails while restoring verification, this
+	// client resumes verification with its previous roots and pin. Existing
+	// copies retain their own settings.
 	WithCertificate(raw []byte, insecureSkipVerify bool) (TypedClient[T], error)
 
 	// WithCustomResponse binds the data field of [Response] to body.

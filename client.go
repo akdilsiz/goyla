@@ -207,23 +207,37 @@ func (r *client[T]) WithFingerprint(fingerprint string) TypedClient[T] {
 	return r
 }
 
+// certificateSetupFailed honors a request to restore verification even when
+// loading the new certificate fails. Never enable an opt-out on failure.
+func (r *client[T]) certificateSetupFailed(method string, insecureSkipVerify bool) {
+	if r.insecureSkipVerify && !insecureSkipVerify {
+		// An existing connection skips the handshake. Detach this client from
+		// the shared pool and keep its last successful roots and pin.
+		r.insecureSkipVerify = false
+		r.ownClient()
+		r.client.TLSConfig = r.tlsConfig(r.client.TLSConfig.RootCAs)
+	}
+
+	r.lgr.Error("http_client", method, "certificate setup failed")
+}
+
 // WithCertificateFile reads a DER certificate and configures standard TLS verification.
 func (r *client[T]) WithCertificateFile(reader io.Reader, insecureSkipVerify bool) (TypedClient[T], error) {
 	ir, err := io.ReadAll(reader)
 	if err != nil {
-		r.lgr.Error("http_client", "WithCertificateFile", "certificate setup failed")
+		r.certificateSetupFailed("WithCertificateFile", insecureSkipVerify)
 		return nil, err
 	}
 
 	cert, err := x509.ParseCertificate(ir)
 	if err != nil {
-		r.lgr.Error("http_client", "WithCertificateFile", "certificate setup failed")
+		r.certificateSetupFailed("WithCertificateFile", insecureSkipVerify)
 		return nil, err
 	}
 
 	pool, err := x509.SystemCertPool()
 	if err != nil {
-		r.lgr.Error("http_client", "WithCertificate", "certificate setup failed")
+		r.certificateSetupFailed("WithCertificate", insecureSkipVerify)
 		return nil, err
 	}
 
@@ -242,13 +256,13 @@ func (r *client[T]) WithCertificateFile(reader io.Reader, insecureSkipVerify boo
 func (r *client[T]) WithCertificate(raw []byte, insecureSkipVerify bool) (TypedClient[T], error) {
 	cert, err := x509.ParseCertificate(raw)
 	if err != nil {
-		r.lgr.Error("http_client", "WithCertificate", "certificate setup failed")
+		r.certificateSetupFailed("WithCertificate", insecureSkipVerify)
 		return nil, err
 	}
 
 	pool, err := x509.SystemCertPool()
 	if err != nil {
-		r.lgr.Error("http_client", "WithCertificate", "certificate setup failed")
+		r.certificateSetupFailed("WithCertificate", insecureSkipVerify)
 		return nil, err
 	}
 

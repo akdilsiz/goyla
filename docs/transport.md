@@ -144,6 +144,13 @@ configure a client key for mutual TLS.
 standard chain and hostname verification. Pinning is a separate check, not a
 replacement for hostname verification.
 
+Starting in v0.4.1, if you pass `false` to either certificate method after
+opting out, the original client resumes verification even if the update
+fails. It stops reusing unverified connections and keeps its previous trust
+roots and pin. The failed call returns `nil` and the error; it does not add
+the new certificate. Earlier copies are unaffected. Handle the error before
+sending another request.
+
 Obtain the expected pin from a trusted source before connecting. The pin must
 match the leaf certificate or a certificate linked to it by consecutive valid
 signatures in the chain sent by the peer. A root omitted by the server cannot
