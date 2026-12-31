@@ -466,47 +466,50 @@ func (r *client[T]) Patch(path string, body interface{}) (*T, int, error) {
 
 // Get sends a GET request and decodes the configured response model.
 func (r *client[T]) Get(path string) (*T, int, error) {
-	req := fasthttp.AcquireRequest()
-	defer fasthttp.ReleaseRequest(req)
-	resp := fasthttp.AcquireResponse()
-	defer fasthttp.ReleaseResponse(resp)
+	return r.requestWithoutBody(fasthttp.MethodGet, "Get", path)
+}
 
-	req.SetRequestURI(r._url.String() + path)
-	req.Header.SetMethod(fasthttp.MethodGet)
-
-	r.makeHeaders(&req.Header)
-
-	if err := r.do(req, resp); err != nil {
-		r.lgr.Error("http_client", "Get", fmt.Errorf("http_client GET: %s %v", r.apiURL+path, err))
-		return nil, -1, err
+// Ping sends a HEAD request. A nil path leaves the configured base URL intact.
+func (r *client[T]) Ping(path any) (*T, int, error) {
+	var suffix string
+	switch p := path.(type) {
+	case nil:
+		return r.requestWithoutBody(fasthttp.MethodHead, "Ping", "")
+	case string:
+		suffix = p
+	case *string:
+		if p != nil {
+			suffix = *p
+		}
+	default:
+		return nil, -1, fmt.Errorf("http_client: ping path must be a string, *string or nil, got %T", path)
 	}
-
-	rsp, err := r.response(fasthttp.MethodGet, path, resp)
-	if err != nil {
-		return nil, -1, err
-	}
-
-	return rsp, resp.StatusCode(), nil
+	return r.requestWithoutBody(fasthttp.MethodHead, "Ping", suffix)
 }
 
 // Delete sends a DELETE request and decodes the configured response model.
 func (r *client[T]) Delete(path string) (*T, int, error) {
+	return r.requestWithoutBody(fasthttp.MethodDelete, "Delete", path)
+}
+
+// requestWithoutBody shares request ownership, transport and response handling
+// for methods that take only a path. The operation names the caller in logs.
+func (r *client[T]) requestWithoutBody(method, operation, path string) (*T, int, error) {
 	req := fasthttp.AcquireRequest()
 	defer fasthttp.ReleaseRequest(req)
 	resp := fasthttp.AcquireResponse()
 	defer fasthttp.ReleaseResponse(resp)
 
 	req.SetRequestURI(r._url.String() + path)
-	req.Header.SetMethod(fasthttp.MethodDelete)
-
+	req.Header.SetMethod(method)
 	r.makeHeaders(&req.Header)
 
 	if err := r.do(req, resp); err != nil {
-		r.lgr.Error("http_client", "Delete", fmt.Errorf("http_client DELETE: %s %v", r.apiURL+path, err))
+		r.lgr.Error("http_client", operation, fmt.Errorf("http_client %s: %s %v", method, r.apiURL+path, err))
 		return nil, -1, err
 	}
 
-	rsp, err := r.response(fasthttp.MethodDelete, path, resp)
+	rsp, err := r.response(method, path, resp)
 	if err != nil {
 		return nil, -1, err
 	}

@@ -104,7 +104,7 @@ func fetchUser(ctx context.Context, baseURL string) (*UserResponse, int, error) 
 ```
 
 Pass `UserResponse`, not `*UserResponse`. The client has type
-`TypedClient[UserResponse]`. `Get`, `Post`, `Put`, `Patch` and `Delete` each
+`TypedClient[UserResponse]`. `Get`, `Ping`, `Post`, `Put`, `Patch` and `Delete` each
 return `(*UserResponse, int, error)`. `Copy()` and header configuration keep
 the same model. Use `User` for a bare resource or `[]User` for an array.
 Do not use `WithCustomResponse` to change the envelope: it only binds `data`
@@ -133,12 +133,38 @@ requiring `GetSuccess()`. For an untyped result, `GetDataFromPointer()`
 returns the decoded value or `nil`; `GetData()` exposes the underlying pointer.
 Use `GetErrors()` for field errors and `GetTotalCount()` for list metadata.
 
+## Check an endpoint with HEAD
+
+`Ping` uses HTTP HEAD. Pass `nil` to check the configured base URL as-is,
+including its path. For a base URL ending in `/api`, `client.Ping(nil)` checks
+`/api` and `client.Ping("/health")` checks `/api/health`. An empty string or a
+nil `*string` behaves like `nil`. A non-nil `*string` supplies the suffix.
+Other types return an error before sending a request.
+
+Use the same client or request copy as for `Get`. Its context, headers, proxy
+route, TLS verification, connection pool and timeout policy still apply.
+
+```go
+_, status, err := client.Ping("/health")
+if err != nil {
+    return err
+}
+if status < 200 || status >= 300 {
+    return fmt.Errorf("health check returned HTTP %d", status)
+}
+```
+
+HEAD responses have no body. A response such as 401 or 405 means the server
+answered, not that the endpoint is healthy. Check the status instead of
+`GetSuccess()`. No GET fallback is attempted. As with `Get`, a transport
+failure returns `nil, -1, err`.
+
 ## Build independent requests
 
 - Use an absolute base URL without a trailing slash or query string. The
   client appends the path directly. Start paths with `/` and encode query
   values with `url.Values.Encode()`.
-- `Get` and `Delete` take a path. `Post`, `Put` and `Patch` also take a body.
+- `Get`, `Ping` and `Delete` take a path. `Post`, `Put` and `Patch` also take a body.
 - `Copy()` clones the current headers and clears the custom response target.
   Configure the base once, then create a copy **before** setting request-only
   headers. Do not share a mutable copy or response destination across requests.

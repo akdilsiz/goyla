@@ -460,3 +460,35 @@ func TestRest_RetryPolicyKeptAfterWithProxy(t *testing.T) {
 	assert.NotNil(t, err)
 	assert.Equal(t, int32(1), requests.Load())
 }
+
+// TestPingClientContextAndProxy verifies tunnel reuse and pre-dispatch cancellation.
+func TestPingClientContextAndProxy(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		assert.Equal(t, http.MethodHead, r.Method)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+	proxy, tunnels := startConnectProxy(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	base, err := http_client.NewClient(ctx, testLogger{}, false, srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := base.Copy().WithProxy(proxy)
+	for range 2 {
+		resp, status, err := c.Ping("/health")
+		assert.NoError(t, err)
+		assert.Equal(t, http.StatusNoContent, status)
+		assert.Equal(t, &http_client.Response{}, resp)
+	}
+	cancel()
+	resp, status, err := c.Ping("/health")
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, -1, status)
+	assert.Nil(t, resp)
+	assert.Equal(t, int32(2), hits.Load())
+	assert.Equal(t, int32(1), tunnels.Load())
+}

@@ -58,7 +58,7 @@ connected reads on cancellation.
 
 - Timeouts are not retried. HTTP status codes such as 429 and 503 do not
   trigger automatic retries either.
-- Of the public methods, only `Get` and `Put` are eligible for automatic
+- `Get`, `Ping` (HTTP HEAD) and `Put` are eligible for automatic
   retry after a retryable connection failure, such as a stale pooled socket.
 - `Post`, `Patch` and `Delete` are not retried by this policy. Before retrying
   a write yourself, account for the possibility that the server processed it.

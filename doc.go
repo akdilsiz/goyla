@@ -65,7 +65,7 @@
 // does not interrupt an ordinary in-flight request. [StreamJSONL] also
 // interrupts connected reads on cancellation. Use [Options] for I/O timeouts.
 //
-// Of the public methods, only Get and Put are eligible for automatic retries
+// Get, Ping (HTTP HEAD) and Put are eligible for automatic retries
 // after retryable connection failures. Timeouts and HTTP status codes do not
 // trigger retries. A failed write may still have reached the server.
 //

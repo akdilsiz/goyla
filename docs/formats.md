@@ -20,7 +20,8 @@ remain header-only methods; do not use them to switch encoders.
 
 Use named fields in `Options` literals. Code using a positional literal must
 switch to named fields because the struct now has additional fields. The
-`TypedClient` interface has not gained any required methods.
+`TypedClient` interface adds `Ping(path any) (*T, int, error)` in v0.4.0.
+External implementations and mocks must implement it too.
 
 ## Character encodings
 

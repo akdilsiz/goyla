@@ -90,6 +90,13 @@ type TypedClient[T any] interface {
 	// cause the request to be sent again.
 	Get(path string) (*T, int, error)
 
+	// Ping sends an HTTP HEAD using the client's context and transport.
+	// Pass nil for the base URL, or a string or *string to append a path.
+	// A nil *string or empty string also leaves the base URL unchanged.
+	// HEAD has no response body. Check the HTTP status, not the model fields.
+	// A non-2xx status is returned as received, without falling back to GET.
+	Ping(path any) (*T, int, error)
+
 	// Delete sends a DELETE without a body. It is not retried.
 	Delete(path string) (*T, int, error)
 }
