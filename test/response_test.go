@@ -74,14 +74,14 @@ func TestResponseDecodeData(t *testing.T) {
 		decode         func(*http_client.Response, []byte) error
 		valid, invalid []byte
 	}{
-		{"JSON", (*http_client.Response).UnmarshallJSON, []byte(`{"name":"Ada"}`), []byte(`{`)},
+		{"JSON", (*http_client.Response).UnmarshallJSON, []byte(`{"name":"Alp"}`), []byte(`{`)},
 		// MessagePack fixmap with two fixstr values; 0xc1 is reserved.
-		{"MessagePack", (*http_client.Response).UnmarshallMsgpack, []byte("\x81\xa4name\xa3Ada"), []byte{0xc1}},
+		{"MessagePack", (*http_client.Response).UnmarshallMsgpack, []byte("\x81\xa4name\xa3Alp"), []byte{0xc1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := http_client.NewResponse(true).WithMessage("unchanged")
 			require.NoError(t, tc.decode(r, tc.valid))
-			assert.Equal(t, map[string]any{"name": "Ada"}, r.GetDataFromPointer())
+			assert.Equal(t, map[string]any{"name": "Alp"}, r.GetDataFromPointer())
 			assert.True(t, r.GetSuccess())
 			assert.Equal(t, "unchanged", r.GetMessage())
 			assert.Error(t, tc.decode(new(http_client.Response), tc.invalid))
@@ -92,10 +92,10 @@ func TestResponseDecodeData(t *testing.T) {
 // TestResponseMsgpackReuse must report a malformed second payload rather than panic.
 func TestResponseMsgpackReuse(t *testing.T) {
 	r := http_client.NewResponse(true).WithMessage("unchanged")
-	require.NoError(t, r.UnmarshallMsgpack([]byte("\x81\xa4name\xa3Ada")))
-	assert.Equal(t, map[string]any{"name": "Ada"}, r.GetDataFromPointer())
+	require.NoError(t, r.UnmarshallMsgpack([]byte("\x81\xa4name\xa3Alp")))
+	assert.Equal(t, map[string]any{"name": "Alp"}, r.GetDataFromPointer())
 	require.Error(t, r.UnmarshallMsgpack([]byte{0xc1}))
-	assert.Equal(t, map[string]any{"name": "Ada"}, r.GetDataFromPointer())
+	assert.Equal(t, map[string]any{"name": "Alp"}, r.GetDataFromPointer())
 	assert.Equal(t, "unchanged", r.GetMessage())
 
 	require.NoError(t, r.UnmarshallMsgpack([]byte("\x81\xa4city\xa4Oslo")))
@@ -112,9 +112,9 @@ func TestResponseMsgpackTarget(t *testing.T) {
 		Name string `msgpack:"name"`
 	}
 	r := http_client.NewResponse(true).WithData(&target)
-	require.NoError(t, r.UnmarshallMsgpack([]byte("\x81\xa4name\xa3Ada")))
-	assert.Equal(t, "Ada", target.Name)
-	require.NoError(t, r.UnmarshallMsgpack([]byte("\x81\xa4name\xa3Lin")))
-	assert.Equal(t, "Lin", target.Name)
+	require.NoError(t, r.UnmarshallMsgpack([]byte("\x81\xa4name\xa3Alp")))
+	assert.Equal(t, "Alp", target.Name)
+	require.NoError(t, r.UnmarshallMsgpack([]byte("\x81\xa4name\xa3Can")))
+	assert.Equal(t, "Can", target.Name)
 	assert.Same(t, &target, r.GetDataFromPointer())
 }

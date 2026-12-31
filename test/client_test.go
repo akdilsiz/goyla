@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"sync/atomic"
 	"testing"
 
 	"github.com/akdilsiz/go-http-client"
@@ -119,4 +120,77 @@ func TestRest_ClientIdentity(t *testing.T) {
 			assert.Equal(t, http.StatusNoContent, status)
 		})
 	}
+}
+
+// TestPing checks the same path, headers, typed result and error contract as Get.
+func TestPing(t *testing.T) {
+	const (
+		probeHeader  = "X-Probe"
+		lengthHeader = "Content-Length"
+	)
+	for _, status := range []int{http.StatusOK, http.StatusUnauthorized, http.StatusMethodNotAllowed, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodHead, r.Method)
+				assert.Equal(t, "/api/health?probe=1", r.URL.RequestURI())
+				assert.Equal(t, "ready", r.Header.Get(probeHeader))
+				assert.Zero(t, r.ContentLength)
+				// The GET representation has a length, but HEAD returns no bytes.
+				w.Header().Set(lengthHeader, "2048")
+				w.WriteHeader(status)
+			}))
+			t.Cleanup(srv.Close)
+			base, err := http_client.NewClientWithResponse[userResponse](t.Context(), testLogger{}, false, srv.URL+"/api", http_client.Options{ResponseFormat: http_client.FormatXML})
+			require.NoError(t, err)
+			got, code, err := base.Copy().AddRequestHeader(probeHeader, "ready").Ping("/health?probe=1")
+			require.NoError(t, err)
+			assert.Equal(t, status, code)
+			assert.Equal(t, &userResponse{}, got)
+		})
+	}
+}
+
+// TestPingOptionalPath checks base URL preservation, pointer paths and local rejection.
+func TestPingOptionalPath(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		assert.Equal(t, http.MethodHead, r.Method)
+		switch r.URL.RequestURI() {
+		case "/api":
+			w.WriteHeader(http.StatusNoContent)
+		case "/api/health":
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c, err := http_client.NewClient(t.Context(), testLogger{}, false, srv.URL+"/api")
+	require.NoError(t, err)
+	var missing *string
+	for _, tc := range []struct {
+		name string
+		path any
+		want int
+	}{
+		{"nil", nil, http.StatusNoContent},
+		{"nil pointer", missing, http.StatusNoContent},
+		{"empty", "", http.StatusNoContent},
+		{"string", "/health", http.StatusOK},
+		{"pointer", new("/health"), http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, status, err := c.Ping(tc.path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, status)
+			assert.Equal(t, &http_client.Response{}, resp)
+		})
+	}
+
+	resp, status, err := c.Ping(42)
+	require.Error(t, err)
+	assert.Nil(t, resp)
+	assert.Equal(t, -1, status)
+	assert.Equal(t, int32(5), calls.Load())
 }

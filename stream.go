@@ -97,6 +97,9 @@ func StreamJSONL[E, T any](ctx context.Context, c TypedClient[T], path string, y
 // connection belongs only to this stream and cannot be reused by a sibling.
 func (r *client[T]) bindStreamDial(ctx context.Context) {
 	dial, timed := r.client.Dial, r.client.DialTimeout
+	if r.proxy != nil {
+		timed = r.proxyDial(ctx)
+	}
 	r.client.DialTimeout = func(addr string, timeout time.Duration) (net.Conn, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err

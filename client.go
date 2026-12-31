@@ -13,7 +13,6 @@ import (
 	"sync"
 
 	"github.com/valyala/fasthttp"
-	"github.com/valyala/fasthttp/fasthttpproxy"
 )
 
 var _ Client = (*client[Response])(nil)
@@ -56,6 +55,8 @@ type client[T any] struct {
 	fingerprint        *string
 	customBody         interface{}
 	stats              *ConnStats
+	directDial         fasthttp.DialFuncWithTimeout
+	proxy              *proxyRoute
 
 	_url *url.URL
 }
@@ -94,7 +95,8 @@ func (r *client[T]) init(opts Options) {
 	r.client.MaxConnDuration = positiveOr(opts.MaxConnDuration, DefaultMaxConnDuration)
 	r.client.MaxIdleConnDuration = positiveOr(opts.MaxIdleConnDuration, DefaultMaxIdleConnDuration)
 	r.client.ConnPoolStrategy = fasthttp.FIFO
-	r.client.DialTimeout = newDialTimeout(opts)
+	r.directDial = newDialTimeout(opts)
+	r.client.DialTimeout = r.directDial
 	r.client.RetryIfErr = retryIfNotTimeout
 
 	r.client.Transport = &transport{verbose: r.verbose}
@@ -158,6 +160,8 @@ func (r *client[T]) copy() *client[T] {
 		_url:               r._url,
 		customBody:         nil,
 		stats:              r.stats,
+		directDial:         r.directDial,
+		proxy:              r.proxy,
 	}
 }
 
@@ -185,13 +189,11 @@ func (r *client[T]) tlsConfig(pool *x509.CertPool) *tls.Config {
 	return cfg
 }
 
+// WithProxy keeps the original fluent signature. Invalid configuration installs
+// a failing dialer, so ignoring the return value cannot cause a direct request.
 func (r *client[T]) WithProxy(proxyURL *url.URL) TypedClient[T] {
-	r.ownClient()
-
-	// fasthttp prefers DialTimeout over Dial, so it is cleared for the proxy dialer to apply.
-	r.client.DialTimeout = nil
-	r.client.Dial = countDial(r.stats, fasthttpproxy.FasthttpHTTPDialer(proxyURL.String()))
-
+	// configureProxy preserves the error for the next request.
+	_ = r.configureProxy(ProxyOptions{URL: proxyURL})
 	return r
 }
 
@@ -466,47 +468,50 @@ func (r *client[T]) Patch(path string, body interface{}) (*T, int, error) {
 
 // Get sends a GET request and decodes the configured response model.
 func (r *client[T]) Get(path string) (*T, int, error) {
-	req := fasthttp.AcquireRequest()
-	defer fasthttp.ReleaseRequest(req)
-	resp := fasthttp.AcquireResponse()
-	defer fasthttp.ReleaseResponse(resp)
+	return r.requestWithoutBody(fasthttp.MethodGet, "Get", path)
+}
 
-	req.SetRequestURI(r._url.String() + path)
-	req.Header.SetMethod(fasthttp.MethodGet)
-
-	r.makeHeaders(&req.Header)
-
-	if err := r.do(req, resp); err != nil {
-		r.lgr.Error("http_client", "Get", fmt.Errorf("http_client GET: %s %v", r.apiURL+path, err))
-		return nil, -1, err
+// Ping sends a HEAD request. A nil path leaves the configured base URL intact.
+func (r *client[T]) Ping(path any) (*T, int, error) {
+	var suffix string
+	switch p := path.(type) {
+	case nil:
+		return r.requestWithoutBody(fasthttp.MethodHead, "Ping", "")
+	case string:
+		suffix = p
+	case *string:
+		if p != nil {
+			suffix = *p
+		}
+	default:
+		return nil, -1, fmt.Errorf("http_client: ping path must be a string, *string or nil, got %T", path)
 	}
-
-	rsp, err := r.response(fasthttp.MethodGet, path, resp)
-	if err != nil {
-		return nil, -1, err
-	}
-
-	return rsp, resp.StatusCode(), nil
+	return r.requestWithoutBody(fasthttp.MethodHead, "Ping", suffix)
 }
 
 // Delete sends a DELETE request and decodes the configured response model.
 func (r *client[T]) Delete(path string) (*T, int, error) {
+	return r.requestWithoutBody(fasthttp.MethodDelete, "Delete", path)
+}
+
+// requestWithoutBody shares request ownership, transport and response handling
+// for methods that take only a path. The operation names the caller in logs.
+func (r *client[T]) requestWithoutBody(method, operation, path string) (*T, int, error) {
 	req := fasthttp.AcquireRequest()
 	defer fasthttp.ReleaseRequest(req)
 	resp := fasthttp.AcquireResponse()
 	defer fasthttp.ReleaseResponse(resp)
 
 	req.SetRequestURI(r._url.String() + path)
-	req.Header.SetMethod(fasthttp.MethodDelete)
-
+	req.Header.SetMethod(method)
 	r.makeHeaders(&req.Header)
 
 	if err := r.do(req, resp); err != nil {
-		r.lgr.Error("http_client", "Delete", fmt.Errorf("http_client DELETE: %s %v", r.apiURL+path, err))
+		r.lgr.Error("http_client", operation, fmt.Errorf("http_client %s: %s %v", method, r.apiURL+path, err))
 		return nil, -1, err
 	}
 
-	rsp, err := r.response(fasthttp.MethodDelete, path, resp)
+	rsp, err := r.response(method, path, resp)
 	if err != nil {
 		return nil, -1, err
 	}
@@ -551,7 +556,8 @@ func (r *client[T]) makeHeaders(header *fasthttp.RequestHeader) *fasthttp.Reques
 	defer r.mut.RUnlock()
 
 	for k, v := range r.headers {
-		if len(v) == 0 {
+		// Proxy authorization belongs to the CONNECT handshake only.
+		if len(v) == 0 || k == fasthttp.HeaderProxyAuthorization {
 			continue
 		}
 

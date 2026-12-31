@@ -58,17 +58,70 @@ connected reads on cancellation.
 
 - Timeouts are not retried. HTTP status codes such as 429 and 503 do not
   trigger automatic retries either.
-- Of the public methods, only `Get` and `Put` are eligible for automatic
+- `Get`, `Ping` (HTTP HEAD) and `Put` are eligible for automatic
   retry after a retryable connection failure, such as a stale pooled socket.
 - `Post`, `Patch` and `Delete` are not retried by this policy. Before retrying
   a write yourself, account for the possibility that the server processed it.
 
-## HTTP CONNECT proxy
+## Proxy routing
 
-Pass a validated, non-nil `*url.URL` to `client.Copy().WithProxy(proxyURL)`.
-The proxy dialer replaces direct dialing, so `DialTimeout` and `TCPKeepAlive`
-from `Options` no longer apply. Connection counting still works. Do not log
-proxy credentials.
+Direct connections are the default. Use `Options.Proxy` to set a proxy for
+all calls, or `WithProxyOptions` to create a separate pool without changing
+the original client. Both validate configuration before dialing.
+
+```go
+proxied, err := httpclient.WithProxyOptions(client, httpclient.ProxyOptions{
+    URL:            proxyURL,
+    DialTimeout:    3 * time.Second,
+    ConnectTimeout: 5 * time.Second,
+    TCPKeepAlive:   30 * time.Second,
+    DualStack:      true,
+})
+if err != nil {
+    return err
+}
+resp, status, err := proxied.Get("/users/42")
+```
+
+`proxyURL` is a `*url.URL`. Supply an absolute proxy URL with a host and no
+query, fragment or path other than `/`. Include optional credentials via
+`url.UserPassword`. Never log the URL or place proxy credentials in request
+headers. The client reserves `Proxy-Authorization` for proxy negotiation.
+
+| Scheme | Default port | Connection to the proxy |
+| --- | --- | --- |
+| `http` | 80 | HTTP CONNECT with optional Basic authentication |
+| `https` | 443 | Verified TLS, then HTTP CONNECT with optional Basic authentication |
+| `socks5`, `socks5h` | 1080 | SOCKS5 with optional username/password authentication; destination hostnames travel to the proxy |
+
+**Only HTTPS encrypts the connection to the proxy.** HTTPS at the destination
+alone cannot protect credentials sent to a plaintext proxy. A proxy must
+permit CONNECT even for HTTP destinations. `ProxyOptions.TLSConfig` configures
+only the HTTPS proxy. It must verify the certificate and use TLS 1.2 or newer.
+Origin trust and pinning still apply independently inside the tunnel.
+
+- The proxy TCP dial defaults to 3 seconds. Proxy TLS and negotiation share
+  a separate 15-second default budget. Earlier context deadlines win.
+  Canceling the client context interrupts setup, as does canceling a JSONL
+  stream during its own setup. Ordinary in-flight response reads retain their
+  existing timeout behavior.
+- Use `ProxyOptions.DualStack` for proxy hostnames with IPv4 and IPv6
+  addresses. Explicit IPv6 addresses must be bracketed in URLs.
+- Set `FromEnvironment: true` **instead of** `URL` to read `HTTP_PROXY` or
+  `HTTPS_PROXY` according to the target scheme, plus `NO_PROXY`. Lowercase
+  names are supported. Values are read at configuration time. A missing or
+  invalid selected proxy fails configuration. CGI HTTP proxy settings are
+  refused. No environment variable is consulted for a direct client.
+- `NoProxy` accepts hostnames, literal IP addresses, CIDRs and `*`. A plain
+  domain includes its subdomains; `.example.org` matches subdomains only.
+  Hostnames and IPs may include a port. CIDRs apply to literal addresses, not
+  DNS results. Loopback traffic is not exempt unless explicitly matched.
+- `client.Copy().WithProxy(proxyURL)` remains available. It cannot return a
+  configuration error, so invalid inputs fail on use. Use `WithoutProxy`
+  for a direct copy; it restores the original dial settings.
+- `ConnStats.Opened()` and `Closed()` include direct and tunneled connections.
+  `ProxyOpened()` and `ProxyClosed()` count the subset of established tunnels,
+  not individual requests. Failed negotiations are not counted as open.
 
 ## Trust a certificate or pin a fingerprint
 
