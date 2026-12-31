@@ -1,4 +1,3 @@
-// Package http_client provides a fasthttp client for JSON and binary requests.
 package http_client
 
 import (
@@ -18,38 +17,30 @@ import (
 	"github.com/valyala/fasthttp/fasthttpproxy"
 )
 
-var _ Client = (*client)(nil)
+var _ Client = (*client[Response])(nil)
 
-// Logger receives client events from the caller's logging implementation.
+// Logger receives client events tagged with a service and method name.
+// Supply a non-nil implementation that is safe for concurrent use when
+// sharing a client. Arguments can contain full URLs and, if decoding the
+// default [Response] fails, the entire response body.
+//
+// If the logger also implements WithIN(name, version string) L, where L is
+// the logger type passed to the constructor, the client uses the logger
+// returned by WithIN with the name "go-http-client" and [Version].
 type Logger interface {
+	// Info reports successful HTTP responses.
 	Info(service, method string, args ...any)
+	// Warn reports configuration mistakes such as an invalid data target.
 	Warn(service, method string, args ...any)
+	// Error reports request, certificate and response failures.
 	Error(service, method string, args ...any)
 }
 
-// Client configures and sends requests to a base URL.
-type Client interface {
-	WithProxy(proxyURL *url.URL) Client
-	WithFingerprint(fingerprint string) Client
-	WithCertificateFile(reader io.Reader, insecureSkipVerify bool) (Client, error)
-	WithCertificate(raw []byte, insecureSkipVerify bool) (Client, error)
-	WithCustomResponse(body interface{}) Client
-	WithCustomName(name string) Client
-	Copy() Client
-	OTC(session string) Client
-	Auth(token, secret string) Client
-	AddRequestHeader(key, value string) Client
-	RemoveRequestHeader(key string) Client
-	JSON(headers ...map[string]string) Client
-	Binary(headers ...map[string]string) Client
-	Post(path string, body interface{}) (*Response, int, error)
-	Put(path string, body interface{}) (*Response, int, error)
-	Patch(path string, body interface{}) (*Response, int, error)
-	Get(path string) (*Response, int, error)
-	Delete(path string) (*Response, int, error)
-}
+// Client is a [TypedClient] that returns the default [Response] envelope.
+// Create one using [NewClient] or [NewClientWithOptions].
+type Client = TypedClient[Response]
 
-type client struct {
+type client[T any] struct {
 	ctx                context.Context
 	lgr                Logger
 	mut                sync.RWMutex
@@ -71,44 +62,26 @@ type client struct {
 	_url *url.URL
 }
 
-// NewClient creates a client with default limits and a caller-provided logger.
+// NewClient creates a client for apiURL with the default [Options].
+// It returns an error if apiURL cannot be parsed. No request is sent until
+// a request method is called.
+//
+// Pass a non-nil lifecycle context and [Logger]. Set verbose to false to
+// avoid printing response bodies to standard error. The same context and
+// logger are used by copies of the client.
 func NewClient[L Logger](ctx context.Context, lgr L, verbose bool, apiURL string) (Client, error) {
 	return NewClientWithOptions(ctx, lgr, verbose, apiURL, Options{})
 }
 
-// NewClientWithOptions is NewClient with tunable limits; zero Options behave
-// exactly like NewClient.
+// NewClientWithOptions is like [NewClient] but uses opts to configure the
+// connection pool, timeouts and optional counters. Passing [Options]{} is
+// equivalent to using [NewClient].
 func NewClientWithOptions[L Logger](ctx context.Context, lgr L, verbose bool, apiURL string, opts Options) (Client, error) {
-	u, err := url.Parse(apiURL)
-	if err != nil {
-		return nil, err
-	}
-
-	// Keep the original logging scope when the logger supports it. WithIN
-	// returns the caller's logger type, not this package's Logger interface.
-	if scoped, ok := any(lgr).(interface{ WithIN(name, version string) L }); ok {
-		lgr = scoped.WithIN(clientName, Version)
-	}
-
-	r := &client{
-		ctx:         ctx,
-		lgr:         lgr,
-		verbose:     verbose,
-		copied:      false,
-		headers:     make(http.Header),
-		contentType: "application/json;charset=utf-8",
-		apiURL:      apiURL,
-		_url:        u,
-		stats:       opts.Stats,
-	}
-
-	r.init(opts)
-
-	return r, nil
+	return NewClientWithResponse[Response](ctx, lgr, verbose, apiURL, opts)
 }
 
 // init applies the default headers, pool limits and transport settings.
-func (r *client) init(opts Options) {
+func (r *client[T]) init(opts Options) {
 	identity := clientName + "/" + Version
 	r.headers.Set(fasthttp.HeaderUserAgent, fmt.Sprintf("%s (%s;%s)", identity, runtime.GOOS, runtime.GOARCH))
 	r.headers.Set(clientHeader, identity)
@@ -129,7 +102,7 @@ func (r *client) init(opts Options) {
 // ownClient replaces the fasthttp client with a private copy of its settings.
 // Copy() shares the pool on purpose, but proxy/TLS changes must not leak into
 // the original or sibling copies.
-func (r *client) ownClient() {
+func (r *client[T]) ownClient() {
 	old := r.client
 	r.client = &fasthttp.Client{
 		ReadTimeout:         old.ReadTimeout,
@@ -148,7 +121,7 @@ func (r *client) ownClient() {
 
 // do honors the client context: a canceled context fails fast and a context
 // deadline bounds the request (fasthttp cannot abort an in-flight request).
-func (r *client) do(req *fasthttp.Request, resp *fasthttp.Response) error {
+func (r *client[T]) do(req *fasthttp.Request, resp *fasthttp.Response) error {
 	if err := r.ctx.Err(); err != nil {
 		return err
 	}
@@ -160,8 +133,8 @@ func (r *client) do(req *fasthttp.Request, resp *fasthttp.Response) error {
 	return r.client.Do(req, resp)
 }
 
-func (r *client) copy() *client {
-	return &client{
+func (r *client[T]) copy() *client[T] {
+	return &client[T]{
 		ctx:                r.ctx,
 		lgr:                r.lgr,
 		verbose:            r.verbose,
@@ -184,7 +157,7 @@ func (r *client) copy() *client {
 
 // cloneHeaders returns a private copy of the request headers so copies do not
 // share (and race on) the same map.
-func (r *client) cloneHeaders() http.Header {
+func (r *client[T]) cloneHeaders() http.Header {
 	r.mut.RLock()
 	defer r.mut.RUnlock()
 
@@ -194,7 +167,7 @@ func (r *client) cloneHeaders() http.Header {
 // tlsConfig attaches the pin to the TLS configuration used for the handshake.
 // Pinning is applied only for an explicit WithFingerprint, to keep existing
 // consumers (no fingerprint) behaving as before.
-func (r *client) tlsConfig(pool *x509.CertPool) *tls.Config {
+func (r *client[T]) tlsConfig(pool *x509.CertPool) *tls.Config {
 	cfg := &tls.Config{RootCAs: pool, InsecureSkipVerify: r.insecureSkipVerify}
 	if r.fingerprint != nil {
 		fingerprint := *r.fingerprint
@@ -206,7 +179,7 @@ func (r *client) tlsConfig(pool *x509.CertPool) *tls.Config {
 	return cfg
 }
 
-func (r *client) WithProxy(proxyURL *url.URL) Client {
+func (r *client[T]) WithProxy(proxyURL *url.URL) TypedClient[T] {
 	r.ownClient()
 
 	// fasthttp prefers DialTimeout over Dial, so it is cleared for the proxy dialer to apply.
@@ -216,7 +189,7 @@ func (r *client) WithProxy(proxyURL *url.URL) Client {
 	return r
 }
 
-func (r *client) WithFingerprint(fingerprint string) Client {
+func (r *client[T]) WithFingerprint(fingerprint string) TypedClient[T] {
 	r.fingerprint = &fingerprint
 	r.ownClient()
 	if r.client.TLSConfig != nil {
@@ -229,7 +202,7 @@ func (r *client) WithFingerprint(fingerprint string) Client {
 }
 
 // WithCertificateFile reads a DER certificate and configures standard TLS verification.
-func (r *client) WithCertificateFile(reader io.Reader, insecureSkipVerify bool) (Client, error) {
+func (r *client[T]) WithCertificateFile(reader io.Reader, insecureSkipVerify bool) (TypedClient[T], error) {
 	ir, err := io.ReadAll(reader)
 	if err != nil {
 		r.lgr.Error("http_client", "WithCertificateFile", err)
@@ -261,7 +234,7 @@ func (r *client) WithCertificateFile(reader io.Reader, insecureSkipVerify bool) 
 }
 
 // WithCertificate adds a DER certificate and configures standard TLS verification.
-func (r *client) WithCertificate(raw []byte, insecureSkipVerify bool) (Client, error) {
+func (r *client[T]) WithCertificate(raw []byte, insecureSkipVerify bool) (TypedClient[T], error) {
 	cert, err := x509.ParseCertificate(raw)
 	if err != nil {
 		r.lgr.Error("http_client", "WithCertificate", err)
@@ -286,7 +259,7 @@ func (r *client) WithCertificate(raw []byte, insecureSkipVerify bool) (Client, e
 	return r, nil
 }
 
-func (r *client) WithCustomResponse(body interface{}) Client {
+func (r *client[T]) WithCustomResponse(body interface{}) TypedClient[T] {
 	if !r.copied {
 		r.lgr.Warn(clientName, "WithCustomResponse", "request not copied")
 		r.customBody = nil
@@ -304,7 +277,7 @@ func (r *client) WithCustomResponse(body interface{}) Client {
 }
 
 // WithCustomName includes the caller name in both client identification headers.
-func (r *client) WithCustomName(n string) Client {
+func (r *client[T]) WithCustomName(n string) TypedClient[T] {
 	r.mut.Lock()
 	defer r.mut.Unlock()
 
@@ -316,18 +289,18 @@ func (r *client) WithCustomName(n string) Client {
 	return r
 }
 
-func (r *client) Copy() Client {
+func (r *client[T]) Copy() TypedClient[T] {
 	return r.copy()
 }
 
-func (r *client) OTC(session string) Client {
+func (r *client[T]) OTC(session string) TypedClient[T] {
 	r.mut.Lock()
 	r.headers.Set("x-otc-session", session)
 	r.mut.Unlock()
 	return r
 }
 
-func (r *client) TFA(tfaIdentifier, tfaCode string) Client {
+func (r *client[T]) TFA(tfaIdentifier, tfaCode string) TypedClient[T] {
 	r.mut.Lock()
 	r.headers.Set("x-tfaidentifier", tfaIdentifier)
 	r.headers.Set("x-tfacode", tfaCode)
@@ -335,7 +308,7 @@ func (r *client) TFA(tfaIdentifier, tfaCode string) Client {
 	return r
 }
 
-func (r *client) Auth(token, secret string) Client {
+func (r *client[T]) Auth(token, secret string) TypedClient[T] {
 	r.mut.Lock()
 	r.headers.Set("x-api-token", token)
 	r.headers.Set("x-api-secret", secret)
@@ -344,7 +317,7 @@ func (r *client) Auth(token, secret string) Client {
 	return r
 }
 
-func (r *client) AddRequestHeader(key, value string) Client {
+func (r *client[T]) AddRequestHeader(key, value string) TypedClient[T] {
 	r.mut.Lock()
 	r.headers.Set(key, value)
 	r.mut.Unlock()
@@ -352,7 +325,7 @@ func (r *client) AddRequestHeader(key, value string) Client {
 	return r
 }
 
-func (r *client) RemoveRequestHeader(key string) Client {
+func (r *client[T]) RemoveRequestHeader(key string) TypedClient[T] {
 	r.mut.Lock()
 	r.headers.Del(key)
 	r.mut.Unlock()
@@ -360,7 +333,7 @@ func (r *client) RemoveRequestHeader(key string) Client {
 	return r
 }
 
-func (r *client) Binary(headers ...map[string]string) Client {
+func (r *client[T]) Binary(headers ...map[string]string) TypedClient[T] {
 	r.mut.Lock()
 	defer r.mut.Unlock()
 
@@ -374,7 +347,7 @@ func (r *client) Binary(headers ...map[string]string) Client {
 	return r
 }
 
-func (r *client) JSON(headers ...map[string]string) Client {
+func (r *client[T]) JSON(headers ...map[string]string) TypedClient[T] {
 	r.mut.Lock()
 	defer r.mut.Unlock()
 
@@ -405,7 +378,8 @@ func setBody(req *fasthttp.Request, body interface{}) error {
 	return nil
 }
 
-func (r *client) Post(path string, body interface{}) (*Response, int, error) {
+// Post sends a POST request and decodes the configured response model.
+func (r *client[T]) Post(path string, body interface{}) (*T, int, error) {
 	var err error
 
 	req := fasthttp.AcquireRequest()
@@ -436,7 +410,8 @@ func (r *client) Post(path string, body interface{}) (*Response, int, error) {
 	return rsp, resp.StatusCode(), nil
 }
 
-func (r *client) Put(path string, body interface{}) (*Response, int, error) {
+// Put sends a PUT request and decodes the configured response model.
+func (r *client[T]) Put(path string, body interface{}) (*T, int, error) {
 	var err error
 
 	req := fasthttp.AcquireRequest()
@@ -467,7 +442,8 @@ func (r *client) Put(path string, body interface{}) (*Response, int, error) {
 	return rsp, resp.StatusCode(), nil
 }
 
-func (r *client) Patch(path string, body interface{}) (*Response, int, error) {
+// Patch sends a PATCH request and decodes the configured response model.
+func (r *client[T]) Patch(path string, body interface{}) (*T, int, error) {
 	var err error
 
 	req := fasthttp.AcquireRequest()
@@ -498,7 +474,8 @@ func (r *client) Patch(path string, body interface{}) (*Response, int, error) {
 	return rsp, resp.StatusCode(), nil
 }
 
-func (r *client) Get(path string) (*Response, int, error) {
+// Get sends a GET request and decodes the configured response model.
+func (r *client[T]) Get(path string) (*T, int, error) {
 	req := fasthttp.AcquireRequest()
 	defer fasthttp.ReleaseRequest(req)
 	resp := fasthttp.AcquireResponse()
@@ -523,7 +500,8 @@ func (r *client) Get(path string) (*Response, int, error) {
 	return rsp, resp.StatusCode(), nil
 }
 
-func (r *client) Delete(path string) (*Response, int, error) {
+// Delete sends a DELETE request and decodes the configured response model.
+func (r *client[T]) Delete(path string) (*T, int, error) {
 	req := fasthttp.AcquireRequest()
 	defer fasthttp.ReleaseRequest(req)
 	resp := fasthttp.AcquireResponse()
@@ -548,21 +526,24 @@ func (r *client) Delete(path string) (*Response, int, error) {
 	return rsp, resp.StatusCode(), nil
 }
 
-// response decodes a reply, preserving the special message for nonempty 401 bodies.
-func (r *client) response(method string, path string, resp *fasthttp.Response) (*Response, error) {
-	var err error
-	var rsp Response
-	if r.customBody != nil {
-		rsp.Data = &r.customBody
+// response decodes the whole JSON body into a fresh T on every request.
+// Only the default envelope has a data target and a synthetic 401 message.
+func (r *client[T]) response(method string, path string, resp *fasthttp.Response) (*T, error) {
+	var result T
+	envelope, standard := any(&result).(*Response)
+	if standard && r.customBody != nil {
+		envelope.Data = &r.customBody
 	}
 
-	if len(resp.Body()) > 0 && resp.StatusCode() == fasthttp.StatusUnauthorized {
-		rsp.Success = false
-		rsp.Message = new("unauthorized")
+	body := resp.Body()
+	if standard && len(body) > 0 && resp.StatusCode() == fasthttp.StatusUnauthorized {
+		envelope.Message = new("unauthorized")
 		r.lgr.Error("http_client", "response", fmt.Errorf("response %s: %s", method, r.apiURL+path))
-	} else if len(resp.Body()) > 0 {
-		if err = json.Unmarshal(resp.Body(), &rsp); err != nil {
-			r.lgr.Error("http_client", "response", err, string(resp.Body()))
+	} else if len(body) > 0 {
+		if err := json.Unmarshal(body, &result); err != nil {
+			if standard {
+				r.lgr.Error("http_client", "response", err, string(body))
+			}
 			r.lgr.Error("http_client", "response", fmt.Errorf("response %s: %s", method, r.apiURL+path))
 			return nil, err
 		}
@@ -572,10 +553,10 @@ func (r *client) response(method string, path string, resp *fasthttp.Response) (
 		r.lgr.Info("http_client", "response", fmt.Sprintf("Response %s: %s", method, r.apiURL+path))
 	}
 
-	return &rsp, nil
+	return &result, nil
 }
 
-func (r *client) makeHeaders(header *fasthttp.RequestHeader) *fasthttp.RequestHeader {
+func (r *client[T]) makeHeaders(header *fasthttp.RequestHeader) *fasthttp.RequestHeader {
 	r.mut.RLock()
 	defer r.mut.RUnlock()
 

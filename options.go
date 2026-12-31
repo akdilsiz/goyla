@@ -10,37 +10,44 @@ import (
 	"github.com/valyala/fasthttp"
 )
 
-// Options tunes the fasthttp client created by NewClientWithOptions. The zero
-// value of every field keeps the default of NewClient; a negative value is
-// treated as zero so an option can never mean "unlimited".
+// Options configures [NewClientWithOptions] and [NewClientWithResponse].
+// The zero value uses the same settings as [NewClient]. A zero or negative
+// duration selects the default; it does not disable a timeout.
 type Options struct {
-	// ReadTimeout and WriteTimeout bound a whole response read and request write.
-	ReadTimeout  time.Duration
+	// ReadTimeout limits a full response read. The default is [DefaultReadTimeout].
+	ReadTimeout time.Duration
+
+	// WriteTimeout limits a full request write. The default is [DefaultWriteTimeout].
 	WriteTimeout time.Duration
 
-	// MaxConnWaitTimeout is how long a request waits for a free connection.
+	// MaxConnWaitTimeout limits the wait for a free connection.
+	// The default is [DefaultMaxConnWaitTimeout].
 	MaxConnWaitTimeout time.Duration
 
-	// MaxConnDuration is the connection age after which it is closed on reuse.
+	// MaxConnDuration limits connection age when the pool reuses a connection.
+	// The default is [DefaultMaxConnDuration].
 	MaxConnDuration time.Duration
 
-	// MaxIdleConnDuration is how long an idle connection is kept in the pool.
+	// MaxIdleConnDuration limits idle time in the connection pool.
+	// The default is [DefaultMaxIdleConnDuration].
 	MaxIdleConnDuration time.Duration
 
-	// DialTimeout overrides the connect timeout of direct connections.
+	// DialTimeout overrides the connect timeout for direct connections only.
+	// By default the underlying fasthttp dialer chooses the timeout.
 	DialTimeout time.Duration
 
 	// TCPKeepAlive is the TCP keep-alive period of direct connections.
-	// WithProxy replaces the dialer, so DialTimeout and TCPKeepAlive do not
+	// [TypedClient.WithProxy] replaces the dialer. Neither dial option will
 	// apply to proxied connections.
 	TCPKeepAlive time.Duration
 
-	// Stats, when not nil, counts the connections opened and closed.
+	// Stats collects connection counts. Leave it nil to disable counting.
 	Stats *ConnStats
 }
 
-// ConnStats counts the connections a client opened and closed. It is safe for
-// concurrent use and may be shared by several clients.
+// ConnStats counts connections, not requests. A single pooled connection may
+// serve many requests. The zero value is ready for concurrent use. Share a
+// pointer across clients to aggregate their counters; do not copy it after use.
 type ConnStats struct {
 	opened atomic.Int64
 	closed atomic.Int64
@@ -51,7 +58,8 @@ func (s *ConnStats) Opened() int64 {
 	return s.opened.Load()
 }
 
-// Closed returns how many opened connections were closed.
+// Closed counts the first Close call on each tracked connection. Repeated
+// calls on the same connection do not increment the counter.
 func (s *ConnStats) Closed() int64 {
 	return s.closed.Load()
 }

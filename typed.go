@@ -1,0 +1,132 @@
+package http_client
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/url"
+)
+
+// TypedClient sends requests to one base URL and returns a fresh *T, the
+// HTTP status and an error. See [NewClientWithResponse] for decoding rules.
+//
+// Configuration methods modify the receiver and return it for chaining.
+// Use Copy before changing a shared configuration. Do not reconfigure a
+// client while it is serving requests.
+type TypedClient[T any] interface {
+	// WithProxy routes requests through a non-nil HTTP CONNECT proxy URL.
+	// It replaces the direct dialer, so DialTimeout and TCPKeepAlive no
+	// longer apply. Connection statistics are still collected if enabled.
+	WithProxy(proxyURL *url.URL) TypedClient[T]
+
+	// WithFingerprint requires a lowercase hexadecimal SHA-256 digest of
+	// a complete DER certificate, without colons. The pin must match the
+	// leaf or an issuer linked to it by consecutive valid signatures in
+	// the presented chain. An empty string disables pinning. A new pin
+	// replaces the previous one. Pinning supplements normal TLS verification.
+	WithFingerprint(fingerprint string) TypedClient[T]
+
+	// WithCertificateFile reads one DER certificate from reader to EOF
+	// and applies it as in WithCertificate. The caller owns the reader.
+	// Read, certificate parsing and trust pool errors are returned.
+	WithCertificateFile(reader io.Reader, insecureSkipVerify bool) (TypedClient[T], error)
+
+	// WithCertificate trusts one additional DER-encoded X.509 certificate,
+	// not PEM text. Each call starts with a fresh system trust pool. It
+	// returns an error if parsing the certificate or loading the pool fails.
+	// Keep insecureSkipVerify false: true disables normal certificate chain
+	// and hostname verification, even if a separate pin is configured.
+	WithCertificate(raw []byte, insecureSkipVerify bool) (TypedClient[T], error)
+
+	// WithCustomResponse binds the data field of [Response] to body.
+	// Call it on a fresh copy with a non-nil pointer. The original client
+	// and non-pointer targets are rejected with a warning. Do not share a
+	// destination across requests. For a different top-level JSON shape,
+	// use [NewClientWithResponse] instead.
+	WithCustomResponse(body interface{}) TypedClient[T]
+
+	// WithCustomName adds name to the Client and User-Agent headers.
+	WithCustomName(name string) TypedClient[T]
+
+	// Copy clones the headers and clears the data destination. It shares
+	// the context, logger, connection pool and optional counters. Changing
+	// TLS or proxy settings on the copy gives it a separate pool.
+	Copy() TypedClient[T]
+
+	// OTC sets the x-otc-session header for subsequent requests.
+	OTC(session string) TypedClient[T]
+
+	// Auth sets x-api-token and x-api-secret, not a Bearer token. Apply it
+	// to a request copy so credentials do not persist on the base client.
+	Auth(token, secret string) TypedClient[T]
+
+	// AddRequestHeader sets a header, replacing any previous values.
+	AddRequestHeader(key, value string) TypedClient[T]
+
+	// RemoveRequestHeader removes all values for key.
+	RemoveRequestHeader(key string) TypedClient[T]
+
+	// JSON sets Content-Type to application/json with charset=utf-8, then
+	// applies the first optional header map. It does not marshal the body.
+	JSON(headers ...map[string]string) TypedClient[T]
+
+	// Binary sets Content-Type to application/octet-stream with charset=utf-8,
+	// then applies the first optional header map. Replies still use JSON.
+	Binary(headers ...map[string]string) TypedClient[T]
+
+	// Post sends a POST with a []byte body or nil. It is not retried.
+	Post(path string, body interface{}) (*T, int, error)
+
+	// Put sends a PUT with a []byte body or nil. A retryable connection
+	// failure may cause the request to be sent again.
+	Put(path string, body interface{}) (*T, int, error)
+
+	// Patch sends a PATCH with a []byte body or nil. It is not retried.
+	Patch(path string, body interface{}) (*T, int, error)
+
+	// Get sends a GET without a body. A retryable connection failure may
+	// cause the request to be sent again.
+	Get(path string) (*T, int, error)
+
+	// Delete sends a DELETE without a body. It is not retried.
+	Delete(path string) (*T, int, error)
+}
+
+// NewClientWithResponse creates a client that decodes the entire JSON reply
+// into T. Specify a value type, not a pointer: the methods already return *T.
+// The logger type L is inferred. The other arguments have the same meaning
+// as in [NewClientWithOptions].
+//
+// A nonempty HTTP 401 response has special handling only when T is [Response]:
+// the client sets Message to "unauthorized" instead of decoding the body.
+// For other models the client decodes the server's JSON even on 401, so
+// always check the status. An empty body leaves T at its zero value.
+// Invalid JSON or a type mismatch returns nil, -1 and the decoding error.
+func NewClientWithResponse[T any, L Logger](ctx context.Context, lgr L, verbose bool, apiURL string, opts Options) (TypedClient[T], error) {
+	u, err := url.Parse(apiURL)
+	if err != nil {
+		return nil, err
+	}
+
+	// Keep the original logging scope when the logger supports it. WithIN
+	// returns the caller's logger type, not this package's Logger interface.
+	if scoped, ok := any(lgr).(interface{ WithIN(name, version string) L }); ok {
+		lgr = scoped.WithIN(clientName, Version)
+	}
+
+	r := &client[T]{
+		ctx:         ctx,
+		lgr:         lgr,
+		verbose:     verbose,
+		copied:      false,
+		headers:     make(http.Header),
+		contentType: "application/json;charset=utf-8",
+		apiURL:      apiURL,
+		_url:        u,
+		stats:       opts.Stats,
+	}
+
+	r.init(opts)
+
+	return r, nil
+}
