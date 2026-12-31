@@ -3,7 +3,7 @@ package http_client
 import "time"
 
 // Version identifies the library in request headers and logger scopes.
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 const (
 	clientName   = "go-http-client"
