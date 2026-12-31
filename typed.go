@@ -41,7 +41,7 @@ type TypedClient[T any] interface {
 	// WithCustomResponse binds the data field of [Response] to body.
 	// Call it on a fresh copy with a non-nil pointer. The original client
 	// and non-pointer targets are rejected with a warning. Do not share a
-	// destination across requests. For a different top-level JSON shape,
+	// destination across requests. For a different top-level shape,
 	// use [NewClientWithResponse] instead.
 	WithCustomResponse(body interface{}) TypedClient[T]
 
@@ -66,22 +66,24 @@ type TypedClient[T any] interface {
 	// RemoveRequestHeader removes all values for key.
 	RemoveRequestHeader(key string) TypedClient[T]
 
-	// JSON sets Content-Type to application/json with charset=utf-8, then
-	// applies the first optional header map. It does not marshal the body.
+	// JSON sets Content-Type to application/json with the request charset
+	// (UTF-8 by default), then
+	// applies the first optional header map. It does not change the encoder.
 	JSON(headers ...map[string]string) TypedClient[T]
 
 	// Binary sets Content-Type to application/octet-stream with charset=utf-8,
-	// then applies the first optional header map. Replies still use JSON.
+	// then applies the first optional header map. It does not change codecs.
 	Binary(headers ...map[string]string) TypedClient[T]
 
-	// Post sends a POST with a []byte body or nil. It is not retried.
+	// Post sends bytes, nil or a value encoded by [Options.RequestFormat].
+	// POST requests are not retried.
 	Post(path string, body interface{}) (*T, int, error)
 
-	// Put sends a PUT with a []byte body or nil. A retryable connection
+	// Put sends the same body types as Post. A retryable connection
 	// failure may cause the request to be sent again.
 	Put(path string, body interface{}) (*T, int, error)
 
-	// Patch sends a PATCH with a []byte body or nil. It is not retried.
+	// Patch accepts the same body types as Post. It is not retried.
 	Patch(path string, body interface{}) (*T, int, error)
 
 	// Get sends a GET without a body. A retryable connection failure may
@@ -92,17 +94,39 @@ type TypedClient[T any] interface {
 	Delete(path string) (*T, int, error)
 }
 
-// NewClientWithResponse creates a client that decodes the entire JSON reply
+// NewClientWithResponse creates a client that decodes the entire reply
 // into T. Specify a value type, not a pointer: the methods already return *T.
 // The logger type L is inferred. The other arguments have the same meaning
-// as in [NewClientWithOptions].
+// as in [NewClientWithOptions]. JSON is the default. For [FormatXML] use a
+// custom struct, for [FormatJSONL] a slice, and for [FormatBinary] []byte.
+// Invalid format and model combinations return an error before dialing.
 //
 // A nonempty HTTP 401 response has special handling only when T is [Response]:
 // the client sets Message to "unauthorized" instead of decoding the body.
-// For other models the client decodes the server's JSON even on 401, so
+// For other models the client decodes the body even on 401, so
 // always check the status. An empty body leaves T at its zero value.
-// Invalid JSON or a type mismatch returns nil, -1 and the decoding error.
+// A decoding failure or a type mismatch returns nil, -1 and the decoding error.
 func NewClientWithResponse[T any, L Logger](ctx context.Context, lgr L, verbose bool, apiURL string, opts Options) (TypedClient[T], error) {
+	out, err := lookupCharset(opts.RequestCharset)
+	if err != nil {
+		return nil, err
+	}
+	in, err := lookupCharset(opts.ResponseCharset)
+	if err != nil {
+		return nil, err
+	}
+	f := formats{
+		out:      out,
+		in:       in,
+		request:  opts.RequestFormat,
+		response: opts.ResponseFormat,
+		maxBytes: opts.MaxResponseBytes,
+		maxLine:  opts.MaxJSONLLineBytes,
+	}
+	if err := validateFormats[T](f); err != nil {
+		return nil, err
+	}
+
 	u, err := url.Parse(apiURL)
 	if err != nil {
 		return nil, err
@@ -115,15 +139,15 @@ func NewClientWithResponse[T any, L Logger](ctx context.Context, lgr L, verbose 
 	}
 
 	r := &client[T]{
-		ctx:         ctx,
-		lgr:         lgr,
-		verbose:     verbose,
-		copied:      false,
-		headers:     make(http.Header),
-		contentType: "application/json;charset=utf-8",
-		apiURL:      apiURL,
-		_url:        u,
-		stats:       opts.Stats,
+		ctx:     ctx,
+		lgr:     lgr,
+		verbose: verbose,
+		copied:  false,
+		headers: make(http.Header),
+		formats: f,
+		apiURL:  apiURL,
+		_url:    u,
+		stats:   opts.Stats,
 	}
 
 	r.init(opts)

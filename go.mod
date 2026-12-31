@@ -5,6 +5,7 @@ go 1.27.1
 require (
 	github.com/valyala/fasthttp v1.85.0
 	github.com/vmihailenco/msgpack/v5 v5.4.1
+	golang.org/x/text v0.45.0
 )
 
 require (
@@ -14,5 +15,4 @@ require (
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
 	github.com/vmihailenco/tagparser/v2 v2.0.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
-	golang.org/x/text v0.45.0 // indirect
 )

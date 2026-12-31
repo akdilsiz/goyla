@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,8 +20,7 @@ var _ Client = (*client[Response])(nil)
 
 // Logger receives client events tagged with a service and method name.
 // Supply a non-nil implementation that is safe for concurrent use when
-// sharing a client. Arguments can contain full URLs and, if decoding the
-// default [Response] fails, the entire response body.
+// sharing a client. Arguments can contain full URLs and error details.
 //
 // If the logger also implements WithIN(name, version string) L, where L is
 // the logger type passed to the constructor, the client uses the logger
@@ -47,7 +45,7 @@ type client[T any] struct {
 	verbose            bool
 	copied             bool
 	headers            http.Header
-	contentType        string
+	formats            formats
 	client             *fasthttp.Client
 	apiURL             string
 	apiToken           string
@@ -85,6 +83,9 @@ func (r *client[T]) init(opts Options) {
 	identity := clientName + "/" + Version
 	r.headers.Set(fasthttp.HeaderUserAgent, fmt.Sprintf("%s (%s;%s)", identity, runtime.GOOS, runtime.GOARCH))
 	r.headers.Set(clientHeader, identity)
+
+	r.setFormatHeader(fasthttp.HeaderContentType, r.formats.request)
+	r.setFormatHeader(fasthttp.HeaderAccept, r.formats.response)
 
 	r.client = &fasthttp.Client{}
 	r.client.ReadTimeout = positiveOr(opts.ReadTimeout, DefaultReadTimeout)
@@ -126,6 +127,11 @@ func (r *client[T]) do(req *fasthttp.Request, resp *fasthttp.Response) error {
 		return err
 	}
 
+	// Read explicitly bounded replies from the wire rather than after buffering.
+	if r.formats.response != FormatDefault || r.formats.maxBytes > 0 {
+		resp.StreamBody = true
+	}
+
 	if deadline, ok := r.ctx.Deadline(); ok {
 		return r.client.DoDeadline(req, resp, deadline)
 	}
@@ -140,7 +146,7 @@ func (r *client[T]) copy() *client[T] {
 		verbose:            r.verbose,
 		copied:             true,
 		headers:            r.cloneHeaders(),
-		contentType:        r.contentType,
+		formats:            r.formats,
 		customName:         r.customName,
 		fingerprint:        r.fingerprint,
 		client:             r.client,
@@ -337,7 +343,7 @@ func (r *client[T]) Binary(headers ...map[string]string) TypedClient[T] {
 	r.mut.Lock()
 	defer r.mut.Unlock()
 
-	r.headers.Set("Content-Type", "application/octet-stream; charset=utf-8")
+	r.headers.Set(fasthttp.HeaderContentType, "application/octet-stream; charset=utf-8")
 	if len(headers) > 0 {
 		for k, v := range headers[0] {
 			r.headers.Set(k, v)
@@ -351,7 +357,11 @@ func (r *client[T]) JSON(headers ...map[string]string) TypedClient[T] {
 	r.mut.Lock()
 	defer r.mut.Unlock()
 
-	r.headers.Set("Content-Type", "application/json; charset=utf-8")
+	name := r.formats.out.name
+	if name == "" {
+		name = "utf-8"
+	}
+	r.headers.Set(fasthttp.HeaderContentType, "application/json; charset="+name)
 	if len(headers) > 0 {
 		for k, v := range headers[0] {
 			r.headers.Set(k, v)
@@ -359,23 +369,6 @@ func (r *client[T]) JSON(headers ...map[string]string) TypedClient[T] {
 	}
 
 	return r
-}
-
-// setBody writes a []byte body; any other type is an error instead of the
-// previous panic from an unchecked type assertion.
-func setBody(req *fasthttp.Request, body interface{}) error {
-	if body == nil {
-		return nil
-	}
-
-	raw, ok := body.([]byte)
-	if !ok {
-		return fmt.Errorf("http_client: body must be []byte, got %T", body)
-	}
-
-	req.SetBody(raw)
-
-	return nil
 }
 
 // Post sends a POST request and decodes the configured response model.
@@ -390,7 +383,7 @@ func (r *client[T]) Post(path string, body interface{}) (*T, int, error) {
 	req.SetRequestURI(r._url.String() + path)
 	req.Header.SetMethod(fasthttp.MethodPost)
 
-	if err = setBody(req, body); err != nil {
+	if err = r.setBody(req, body); err != nil {
 		return nil, -1, err
 	}
 
@@ -403,7 +396,6 @@ func (r *client[T]) Post(path string, body interface{}) (*T, int, error) {
 
 	rsp, err := r.response(fasthttp.MethodPost, path, resp)
 	if err != nil {
-		r.lgr.Error("http_client", "Post", fmt.Errorf("http_client POST: %s %v", r.apiURL+path, err))
 		return nil, -1, err
 	}
 
@@ -422,7 +414,7 @@ func (r *client[T]) Put(path string, body interface{}) (*T, int, error) {
 	req.SetRequestURI(r._url.String() + path)
 	req.Header.SetMethod(fasthttp.MethodPut)
 
-	if err = setBody(req, body); err != nil {
+	if err = r.setBody(req, body); err != nil {
 		return nil, -1, err
 	}
 
@@ -435,7 +427,6 @@ func (r *client[T]) Put(path string, body interface{}) (*T, int, error) {
 
 	rsp, err := r.response(fasthttp.MethodPut, path, resp)
 	if err != nil {
-		r.lgr.Error("http_client", "Put", fmt.Errorf("http_client PUT: %s %v", r.apiURL+path, err))
 		return nil, -1, err
 	}
 
@@ -454,7 +445,7 @@ func (r *client[T]) Patch(path string, body interface{}) (*T, int, error) {
 	req.SetRequestURI(r._url.String() + path)
 	req.Header.SetMethod(fasthttp.MethodPatch)
 
-	if err = setBody(req, body); err != nil {
+	if err = r.setBody(req, body); err != nil {
 		return nil, -1, err
 	}
 
@@ -467,7 +458,6 @@ func (r *client[T]) Patch(path string, body interface{}) (*T, int, error) {
 
 	rsp, err := r.response(fasthttp.MethodPatch, path, resp)
 	if err != nil {
-		r.lgr.Error("http_client", "Patch", fmt.Errorf("http_client PATCH: %s %v", r.apiURL+path, err))
 		return nil, -1, err
 	}
 
@@ -493,7 +483,6 @@ func (r *client[T]) Get(path string) (*T, int, error) {
 
 	rsp, err := r.response(fasthttp.MethodGet, path, resp)
 	if err != nil {
-		r.lgr.Error("http_client", "Get", fmt.Errorf("http_client %s %v", r.apiURL+path, err))
 		return nil, -1, err
 	}
 
@@ -519,14 +508,13 @@ func (r *client[T]) Delete(path string) (*T, int, error) {
 
 	rsp, err := r.response(fasthttp.MethodDelete, path, resp)
 	if err != nil {
-		r.lgr.Error("http_client", "Delete", fmt.Errorf("http_client DELETE: %s %v", r.apiURL+path, err))
 		return nil, -1, err
 	}
 
 	return rsp, resp.StatusCode(), nil
 }
 
-// response decodes the whole JSON body into a fresh T on every request.
+// response decodes the whole response body into a fresh T on every request.
 // Only the default envelope has a data target and a synthetic 401 message.
 func (r *client[T]) response(method string, path string, resp *fasthttp.Response) (*T, error) {
 	var result T
@@ -535,16 +523,18 @@ func (r *client[T]) response(method string, path string, resp *fasthttp.Response
 		envelope.Data = &r.customBody
 	}
 
-	body := resp.Body()
+	body, err := r.formats.readBody(resp)
+	if err != nil {
+		r.lgr.Error("http_client", "response", "response read failed", method, resp.StatusCode())
+		return nil, err
+	}
 	if standard && len(body) > 0 && resp.StatusCode() == fasthttp.StatusUnauthorized {
 		envelope.Message = new("unauthorized")
 		r.lgr.Error("http_client", "response", fmt.Errorf("response %s: %s", method, r.apiURL+path))
 	} else if len(body) > 0 {
-		if err := json.Unmarshal(body, &result); err != nil {
-			if standard {
-				r.lgr.Error("http_client", "response", err, string(body))
-			}
-			r.lgr.Error("http_client", "response", fmt.Errorf("response %s: %s", method, r.apiURL+path))
+		if err := r.decode(body, resp.Header.ContentType(), &result); err != nil {
+			// Decoder errors can include arbitrary excerpts of the response.
+			r.lgr.Error("http_client", "response", "response decode failed", method, resp.StatusCode())
 			return nil, err
 		}
 	}

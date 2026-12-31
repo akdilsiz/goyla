@@ -3,6 +3,7 @@ package http_client_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 
@@ -89,4 +90,96 @@ func ExampleResponse_MarshallJSON() {
 	}
 	fmt.Println(string(body))
 	// Output: {"success":true,"data":["Ada","Lin"],"total_count":2}
+}
+
+// ExampleWithResponseFormat reads XML on one copy of an otherwise JSON client.
+func ExampleWithResponseFormat() {
+	const contentType = "Content-Type"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(contentType, "application/xml")
+		_, _ = fmt.Fprint(w, `<book id="7"><title>Ada</title></book>`)
+	}))
+	defer server.Close()
+
+	type Book struct {
+		ID    int    `xml:"id,attr"`
+		Title string `xml:"title"`
+	}
+	base, err := httpclient.NewClientWithResponse[Book](context.Background(), quietLogger{}, false, server.URL, httpclient.Options{})
+	if err != nil {
+		fmt.Println("Could not create client")
+		return
+	}
+	client, err := httpclient.WithResponseFormat(base, httpclient.FormatXML)
+	if err != nil {
+		fmt.Println("Invalid format")
+		return
+	}
+	book, status, err := client.Get("/books/7")
+	if err != nil || status != http.StatusOK {
+		fmt.Println("Request failed")
+		return
+	}
+	fmt.Println(book.ID, book.Title)
+	// Output: 7 Ada
+}
+
+// ExampleStreamJSONL processes each record without building a result slice.
+func ExampleStreamJSONL() {
+	const contentType = "Content-Type"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(contentType, "application/x-ndjson")
+		_, _ = fmt.Fprintln(w, `{"id":1}`)
+		_, _ = fmt.Fprintln(w, `{"id":2}`)
+	}))
+	defer server.Close()
+
+	ctx := context.Background()
+	client, err := httpclient.NewClient(ctx, quietLogger{}, false, server.URL)
+	if err != nil {
+		fmt.Println("Could not create client")
+		return
+	}
+	type Event struct {
+		ID int `json:"id"`
+	}
+	err = httpclient.StreamJSONL(ctx, client, "/events", func(event Event) error {
+		fmt.Println(event.ID)
+		return nil
+	})
+	if err != nil {
+		fmt.Println("Stream failed")
+	}
+	// Output:
+	// 1
+	// 2
+}
+
+// ExampleWithRequestCharset sends Unicode as ASCII escapes without losing text.
+func ExampleWithRequestCharset() {
+	const contentType = "Content-Type"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(contentType, r.Header.Get(contentType))
+		_, _ = io.Copy(w, r.Body)
+	}))
+	defer server.Close()
+
+	base, err := httpclient.NewClientWithResponse[string](context.Background(), quietLogger{}, false,
+		server.URL, httpclient.Options{RequestFormat: httpclient.FormatJSON})
+	if err != nil {
+		fmt.Println("Could not create client")
+		return
+	}
+	client, err := httpclient.WithRequestCharset(base, "US-ASCII")
+	if err != nil {
+		fmt.Println("Invalid charset")
+		return
+	}
+	text, status, err := client.Post("/echo", "中文 日本語 😀")
+	if err != nil || status != http.StatusOK {
+		fmt.Println("Request failed")
+		return
+	}
+	fmt.Println(*text)
+	// Output: 中文 日本語 😀
 }
