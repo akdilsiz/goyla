@@ -1,0 +1,106 @@
+version: 2.1
+
+jobs:
+  verify:
+    docker:
+      - image: cimg/go:1.27.5
+    environment:
+      GOWORK: "off"
+      GOTOOLCHAIN: local
+    steps:
+      - checkout:
+          method: full
+      - run:
+          name: Check toolchain, repository and formatting
+          command: |
+            set -euo pipefail
+            go version
+            git rev-parse --show-object-format
+            grep -Fxq 'module github.com/akdilsiz/go-http-client' go.mod
+            grep -Fxq 'module github.com/akdilsiz/go-http-client/test' test/go.mod
+            unformatted=$(gofmt -l .)
+            if [ -n "$unformatted" ]; then
+              printf 'Run gofmt on:\n%s\n' "$unformatted"
+              exit 1
+            fi
+      - run:
+          name: Verify dependencies, build and vet both modules
+          command: |
+            set -euo pipefail
+            for module in . test; do
+              (
+                cd "$module" || exit 1
+                go mod tidy -diff
+                go mod verify
+                go build -mod=readonly ./...
+                go vet -mod=readonly ./...
+              )
+            done
+      - run:
+          name: Check required tests in both modules and enforce 95% library coverage
+          command: |
+            set -euo pipefail
+            # Check each module separately so a pass in one cannot satisfy the other.
+            require_passes() {
+              awk -v names="$*" '
+                /^--- PASS: / { passed[$3] = 1 }
+                /^[[:space:]]*--- SKIP: / { split($3, path, "/"); skipped[path[1]] = 1 }
+                /^(--- FAIL:|FAIL|ok[[:space:]]|coverage:)/ { print }
+                END {
+                  n = split(names, required)
+                  if (!n) exit 1
+                  for (i = 1; i <= n; i++) {
+                    name = required[i]
+                    if (name in skipped) {
+                      print "Skipped required test:", name
+                      failed = 1
+                    } else if (!(name in passed)) {
+                      print "Missing required pass:", name
+                      failed = 1
+                    }
+                  }
+                  if (failed) exit 1
+                  print "Required tests passed:", n
+                }'
+            }
+
+            go test -mod=readonly -count=1 -v ./... | require_passes TestDialBudget
+            library=$(go list -m)
+            mkdir -p artifacts
+            results="$PWD/artifacts"
+            cd test || exit 1
+            go test -mod=readonly -count=1 -v -coverpkg="$library" \
+              -coverprofile="$results/coverage.out" ./... | require_passes \
+                TestRequestOrigin TestRequestLogPrivacy TestVerboseBodyLimit \
+                TestResponseTargetOwnership TestInFlightResponseTarget \
+                TestDecodeLogPrivacy TestProxyFailClosed TestProxyCredentials \
+                TestHTTPSProxyTLS TestRest_Fingerprint TestStreamCancellation \
+                TestCertificatePoolFailure
+            go tool cover -func="$results/coverage.out" | tee "$results/coverage.txt"
+            awk '$1 == "total:" { found = 1; if ($NF + 0 < 95) exit 1 }
+                 END { if (!found) exit 1 }' "$results/coverage.txt"
+      - run:
+          name: Run race detector in both modules
+          command: |
+            set -euo pipefail
+            go test -mod=readonly -race -shuffle=on -count=1 ./...
+            cd test || exit 1
+            go test -mod=readonly -race -shuffle=on -count=1 ./...
+      - run:
+          name: Smoke-test benchmarks and record allocations
+          command: |
+            set -euo pipefail
+            results="$PWD/artifacts"
+            cd test || exit 1
+            go test -mod=readonly -run '^$' -bench '^Benchmark(Client|JSONL)$' \
+              -benchmem -benchtime=100x -count=1 ./... | tee "$results/benchmarks.txt"
+            awk '/^BenchmarkClient\// { client++ } /^BenchmarkJSONL\// { jsonl++ }
+                 END { if (client < 4 || jsonl < 4) exit 1 }' "$results/benchmarks.txt"
+      - store_artifacts:
+          path: artifacts
+          destination: go-quality
+
+workflows:
+  checks:
+    jobs:
+      - verify

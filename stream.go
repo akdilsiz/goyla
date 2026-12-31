@@ -43,9 +43,9 @@ func StreamJSONL[E, T any](ctx context.Context, c TypedClient[T], path string, y
 	resp := fasthttp.AcquireResponse()
 	defer fasthttp.ReleaseResponse(resp)
 
-	req.SetRequestURI(stream._url.String() + path)
-	req.Header.SetMethod(fasthttp.MethodGet)
-	stream.makeHeaders(&req.Header)
+	if _, err := stream.prepareRequest(req, fasthttp.MethodGet, path); err != nil {
+		return err
+	}
 	req.Header.Set(fasthttp.HeaderAccept, FormatJSONL.mediaType())
 	req.SetConnectionClose()
 	resp.StreamBody = true
