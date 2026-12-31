@@ -1,0 +1,166 @@
+package http_client
+
+import (
+	"errors"
+	"net"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/valyala/fasthttp"
+)
+
+// Options tunes the fasthttp client created by NewClientWithOptions. The zero
+// value of every field keeps the default of NewClient; a negative value is
+// treated as zero so an option can never mean "unlimited".
+type Options struct {
+	// ReadTimeout and WriteTimeout bound a whole response read and request write.
+	ReadTimeout  time.Duration
+	WriteTimeout time.Duration
+
+	// MaxConnWaitTimeout is how long a request waits for a free connection.
+	MaxConnWaitTimeout time.Duration
+
+	// MaxConnDuration is the connection age after which it is closed on reuse.
+	MaxConnDuration time.Duration
+
+	// MaxIdleConnDuration is how long an idle connection is kept in the pool.
+	MaxIdleConnDuration time.Duration
+
+	// DialTimeout overrides the connect timeout of direct connections.
+	DialTimeout time.Duration
+
+	// TCPKeepAlive is the TCP keep-alive period of direct connections.
+	// WithProxy replaces the dialer, so DialTimeout and TCPKeepAlive do not
+	// apply to proxied connections.
+	TCPKeepAlive time.Duration
+
+	// Stats, when not nil, counts the connections opened and closed.
+	Stats *ConnStats
+}
+
+// ConnStats counts the connections a client opened and closed. It is safe for
+// concurrent use and may be shared by several clients.
+type ConnStats struct {
+	opened atomic.Int64
+	closed atomic.Int64
+}
+
+// Opened returns how many connections were opened.
+func (s *ConnStats) Opened() int64 {
+	return s.opened.Load()
+}
+
+// Closed returns how many opened connections were closed.
+func (s *ConnStats) Closed() int64 {
+	return s.closed.Load()
+}
+
+// countingConn counts its first Close; fasthttp may close a connection twice.
+type countingConn struct {
+	net.Conn
+	stats *ConnStats
+	once  sync.Once
+}
+
+func (c *countingConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(func() { c.stats.closed.Add(1) })
+
+	return err
+}
+
+// positiveOr returns value, or fallback when value is zero or negative.
+func positiveOr(value time.Duration, fallback time.Duration) time.Duration {
+	if value > 0 {
+		return value
+	}
+
+	return fallback
+}
+
+// countConn wraps conn so its open and close are counted; nil stats leaves it as is.
+func countConn(stats *ConnStats, conn net.Conn) net.Conn {
+	if stats == nil {
+		return conn
+	}
+
+	stats.opened.Add(1)
+
+	return &countingConn{Conn: conn, stats: stats}
+}
+
+// countDial wraps dial for counting; nil stats or nil dial leaves it as is.
+func countDial(stats *ConnStats, dial fasthttp.DialFunc) fasthttp.DialFunc {
+	if stats == nil || dial == nil {
+		return dial
+	}
+
+	return func(addr string) (net.Conn, error) {
+		conn, err := dial(addr)
+		if err != nil {
+			return nil, err
+		}
+
+		return countConn(stats, conn), nil
+	}
+}
+
+// newDialTimeout returns nil (fasthttp default dialing) unless an option needs
+// a custom dialer. Without DialTimeout/TCPKeepAlive it dials exactly like the
+// fasthttp default, so only the counting is added.
+func newDialTimeout(opts Options) fasthttp.DialFuncWithTimeout {
+	if opts.DialTimeout <= 0 && opts.TCPKeepAlive <= 0 && opts.Stats == nil {
+		return nil
+	}
+
+	var dialer *fasthttp.TCPDialer
+	if opts.TCPKeepAlive > 0 {
+		dialer = &fasthttp.TCPDialer{Concurrency: 1000, KeepAlive: opts.TCPKeepAlive}
+	}
+
+	return func(addr string, timeout time.Duration) (net.Conn, error) {
+		var conn net.Conn
+		var err error
+
+		if opts.DialTimeout > 0 {
+			timeout = opts.DialTimeout
+		}
+
+		switch {
+		case dialer != nil:
+			conn, err = dialer.DialTimeout(addr, positiveOr(timeout, fasthttp.DefaultDialTimeout))
+		case timeout > 0:
+			conn, err = fasthttp.DialTimeout(addr, timeout)
+		default:
+			conn, err = fasthttp.Dial(addr)
+		}
+
+		if err != nil {
+			return nil, err
+		}
+
+		return countConn(opts.Stats, conn), nil
+	}
+}
+
+// retryIfNotTimeout decides whether fasthttp repeats a failed request. A timeout
+// is never retried: every attempt would wait for the full timeout again and a
+// slow host would block the caller for up to five timeouts. Any other error
+// (a stale or broken reused connection) is retried only for the requests fasthttp
+// itself treats as idempotent (GET, HEAD, PUT, QUERY), so POST never changes.
+// resetTimeout is false, which is the fasthttp default when no RetryIfErr is set.
+func retryIfNotTimeout(req *fasthttp.Request, _ int, err error) (resetTimeout bool, retry bool) {
+	var netErr net.Error
+
+	timedOut := errors.Is(err, fasthttp.ErrTimeout) ||
+		errors.Is(err, fasthttp.ErrDialTimeout) ||
+		(errors.As(err, &netErr) && netErr.Timeout())
+	if timedOut {
+		return false, false
+	}
+
+	idempotent := req.Header.IsGet() || req.Header.IsHead() || req.Header.IsPut() || req.Header.IsQuery()
+
+	return false, idempotent
+}
