@@ -1,4 +1,3 @@
-// Package http_client provides a fasthttp client for JSON and binary requests.
 package http_client
 
 import (
@@ -20,14 +19,25 @@ import (
 
 var _ Client = (*client[Response])(nil)
 
-// Logger receives client events from the caller's logging implementation.
+// Logger receives client events tagged with a service and method name.
+// Supply a non-nil implementation that is safe for concurrent use when
+// sharing a client. Arguments can contain full URLs and, if decoding the
+// default [Response] fails, the entire response body.
+//
+// If the logger also implements WithIN(name, version string) L, where L is
+// the logger type passed to the constructor, the client uses the logger
+// returned by WithIN with the name "go-http-client" and [Version].
 type Logger interface {
+	// Info reports successful HTTP responses.
 	Info(service, method string, args ...any)
+	// Warn reports configuration mistakes such as an invalid data target.
 	Warn(service, method string, args ...any)
+	// Error reports request, certificate and response failures.
 	Error(service, method string, args ...any)
 }
 
-// Client uses the default [Response] envelope.
+// Client is a [TypedClient] that returns the default [Response] envelope.
+// Create one using [NewClient] or [NewClientWithOptions].
 type Client = TypedClient[Response]
 
 type client[T any] struct {
@@ -52,13 +62,20 @@ type client[T any] struct {
 	_url *url.URL
 }
 
-// NewClient creates a client with default limits and a caller-provided logger.
+// NewClient creates a client for apiURL with the default [Options].
+// It returns an error if apiURL cannot be parsed. No request is sent until
+// a request method is called.
+//
+// Pass a non-nil lifecycle context and [Logger]. Set verbose to false to
+// avoid printing response bodies to standard error. The same context and
+// logger are used by copies of the client.
 func NewClient[L Logger](ctx context.Context, lgr L, verbose bool, apiURL string) (Client, error) {
 	return NewClientWithOptions(ctx, lgr, verbose, apiURL, Options{})
 }
 
-// NewClientWithOptions is NewClient with tunable limits; zero Options behave
-// exactly like NewClient.
+// NewClientWithOptions is like [NewClient] but uses opts to configure the
+// connection pool, timeouts and optional counters. Passing [Options]{} is
+// equivalent to using [NewClient].
 func NewClientWithOptions[L Logger](ctx context.Context, lgr L, verbose bool, apiURL string, opts Options) (Client, error) {
 	return NewClientWithResponse[Response](ctx, lgr, verbose, apiURL, opts)
 }
