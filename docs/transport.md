@@ -52,8 +52,9 @@ not five seconds after each request starts. For a long-lived client, use a
 lifecycle context and configure the read, write and dial timeouts separately.
 
 A context canceled before dispatch prevents the request. A deadline bounds the
-request, but canceling the context alone does not interrupt an in-flight
-fasthttp operation.
+request, but canceling the context alone does not interrupt an ordinary in-flight
+fasthttp operation. [StreamJSONL](formats.md) also interrupts
+connected reads on cancellation.
 
 - Timeouts are not retried. HTTP status codes such as 429 and 503 do not
   trigger automatic retries either.
@@ -103,8 +104,9 @@ signature `(service, method string, args ...any)`. The optional `WithIN` method
 is used when its return type matches the constructor's logger type. Use a
 logger safe for concurrent calls if you share the client.
 
-Keep `verbose` off for sensitive traffic. When enabled, it writes up to 4,096
-bytes of each response body directly to standard error, bypassing the logger.
-Even when disabled, logger arguments can include full request URLs and the
-**entire response body** on JSON decoding errors. Avoid secrets in URLs and
-filter events before forwarding them to logs or monitoring services.
+Keep `verbose` off for sensitive traffic. It writes up to 4,096 bytes of a
+legacy buffered response directly to standard error, bypassing the logger.
+Explicit response formats, bounded reads and streams skip this output.
+The client does not log decoder errors or raw bodies on decode failure.
+Returned errors may contain server data, and logger arguments may contain
+URLs. Avoid secrets in URLs and filter events before storing them.

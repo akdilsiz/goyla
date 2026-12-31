@@ -1,6 +1,6 @@
 # Requests and responses
 
-[Quickstart](../README.md) · [Transport and TLS](transport.md)
+[Quickstart](../README.md) · [Formats and streaming](formats.md) · [Transport and TLS](transport.md)
 
 ## Choose a response model
 
@@ -31,9 +31,10 @@ For example, a successful create request might return HTTP 201 with this body:
 
 ## Send JSON and decode a typed result
 
-`JSON()` sets `Content-Type`; it does not marshal a Go value. Encode the
-request first, then pass a `[]byte` to `Post`, `Put` or `Patch`. `nil` sends
-no body. Other types, including `string`, fail before the request is sent.
+`JSON()` sets `Content-Type`; it does not select an encoder. With the
+default request format, encode the request first and pass a `[]byte` to
+`Post`, `Put` or `Patch`. `nil` sends no body. Other types, including
+`string`, fail before the request is sent.
 
 Add this function to the [quickstart](../README.md) program and import
 `encoding/json`. It expects an API that accepts `POST /users` and returns the
@@ -146,14 +147,15 @@ Use `GetErrors()` for field errors and `GetTotalCount()` for list metadata.
 - `Auth(token, secret)` sets `x-api-token` and `x-api-secret`, not a Bearer
   header. `OTC(session)` sets `x-otc-session`. Use HTTPS and attach credentials
   to a request copy, not a base shared across users.
-- `WithCustomName("catalog")` sets `Client` to `go-http-client/catalog/0.2.0`.
+- `WithCustomName("catalog")` sets `Client` to `go-http-client/catalog/0.3.0`.
   `User-Agent` also includes the operating system and architecture.
 
 ## Binary requests and MessagePack
 
 `Binary()` sets the request content type to `application/octet-stream` with a
 UTF-8 charset. It does **not** make the client return raw response bytes.
-The default client still expects a JSON envelope for nonempty bodies, except
+Select `FormatBinary` with a `[]byte` model to receive bytes. See the
+[format guide](formats.md). The default client still expects JSON, except
 for the 401 case above. A bare JSON object such as `{"name":"Ada"}` does not
 populate `data`.
 

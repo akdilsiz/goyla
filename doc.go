@@ -1,5 +1,5 @@
 // Package http_client sends HTTP requests through a reusable fasthttp client
-// and decodes JSON replies into Go values.
+// and decodes JSON, JSON Lines, XML or binary replies into Go values.
 //
 // # Choosing a response model
 //
@@ -14,7 +14,31 @@
 //   - [NewClientWithOptions] uses the same envelope with custom timeouts,
 //     connection limits or [ConnStats].
 //   - [NewClientWithResponse] decodes the entire body into the chosen type.
-//     For example, use User for a bare object or []User for an array.
+//     Use a struct for XML, a slice for JSON Lines, or []byte for binary data.
+//
+// # Selecting formats
+//
+// [Options.RequestFormat] sets Content-Type and encodes Go values. Independently,
+// [Options.ResponseFormat] sets Accept and selects the decoder. [WithFormat],
+// [WithRequestFormat] and [WithResponseFormat] return configured copies, not
+// changes to the original client. An explicit response format requires a
+// matching Content-Type on nonempty replies. There is no format guessing.
+//
+// Use [FormatJSONL] to collect records in a slice, or [StreamJSONL] to process
+// each record as it arrives. Streams and explicit formats have a response
+// size limit. See [Options] to adjust it and the JSON Lines record limit.
+//
+// # Character encodings
+//
+// Prefer UTF-8 for multilingual data. [Options.RequestCharset] converts
+// serialized values to an IANA charset. [Options.ResponseCharset] sets an
+// expected charset when the server omits it and rejects conflicting HTTP
+// declarations. Use [WithCharset], [WithRequestCharset] or [WithResponseCharset]
+// for a single client copy. A raw []byte request is already encoded.
+//
+// Use "us-ascii" for ASCII-only peers. JSON and JSONL escape non-ASCII
+// characters, including UTF-16 surrogate pairs for supplementary characters.
+// XML uses numeric character references. Binary data is never transcoded.
 //
 // # Making requests
 //
@@ -22,13 +46,13 @@
 // fragment. The client appends each path directly, so start paths with a
 // slash. Encode query parameters with [net/url.Values.Encode].
 //
-// Post, Put and Patch accept []byte or nil. Marshal the body before calling
-// them. [TypedClient.JSON] and [TypedClient.Binary] set request headers;
-// neither encodes the request nor changes how the response is decoded.
+// By default, Post, Put and Patch accept []byte or nil. Explicit formats can
+// also encode Go values. [TypedClient.JSON] and [TypedClient.Binary] set
+// request headers only; they do not select an encoder or decoder.
 //
 // Check the Go error first, then the HTTP status, then any application-level
 // fields. A non-2xx status alone is not a Go error. Request, transport and
-// JSON decoding errors return a nil result and status -1, even if the server
+// decoding errors return a nil result and status -1, even if the server
 // sent a status before decoding failed. An empty body skips decoding, so a
 // successful 204 response need not have [Response.Success] set.
 //
@@ -38,7 +62,8 @@
 // or response destinations. Copies initially share the connection pool and
 // context. A context deadline applies to all requests, not afresh to each
 // one. Cancellation before dispatch prevents the request; cancellation alone
-// does not interrupt an in-flight request. Use [Options] for I/O timeouts.
+// does not interrupt an ordinary in-flight request. [StreamJSONL] also
+// interrupts connected reads on cancellation. Use [Options] for I/O timeouts.
 //
 // Of the public methods, only Get and Put are eligible for automatic retries
 // after retryable connection failures. Timeouts and HTTP status codes do not
@@ -50,7 +75,8 @@
 // enabled. [TypedClient.WithFingerprint] can additionally require a specific
 // certificate in the server's chain.
 //
-// Keep verbose mode off for sensitive traffic. It writes up to 4096 bytes of
-// each response body directly to standard error, bypassing [Logger]. Even
-// with verbose mode off, filter logger arguments before storing them.
+// Keep verbose mode off for sensitive traffic. Legacy buffered responses
+// may write up to 4096 bytes to standard error, bypassing [Logger]. Explicitly
+// bounded and streaming responses skip this output. Filter logger arguments
+// and returned errors before storing them.
 package http_client

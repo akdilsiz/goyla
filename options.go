@@ -14,6 +14,28 @@ import (
 // The zero value uses the same settings as [NewClient]. A zero or negative
 // duration selects the default; it does not disable a timeout.
 type Options struct {
+	// RequestFormat controls body encoding and Content-Type. The default accepts raw bytes only.
+	RequestFormat Format
+
+	// ResponseFormat controls Accept and decoding. The default preserves JSON behavior.
+	ResponseFormat Format
+
+	// RequestCharset selects the wire encoding for serialized text. Use an IANA
+	// name such as "windows-1254", "gb18030" or "shift_jis". Raw bytes are not converted.
+	RequestCharset string
+
+	// ResponseCharset selects the expected wire encoding. An empty name lets
+	// Content-Type, a Unicode BOM or the XML declaration select it, defaulting to UTF-8.
+	ResponseCharset string
+
+	// MaxResponseBytes bounds the entire reply. Zero keeps the legacy default for
+	// FormatDefault and uses DefaultMaxResponseBytes for explicit formats and streams.
+	MaxResponseBytes int
+
+	// MaxJSONLLineBytes bounds one record, excluding its LF or CRLF delimiter.
+	// Zero uses DefaultMaxJSONLLineBytes.
+	MaxJSONLLineBytes int
+
 	// ReadTimeout limits a full response read. The default is [DefaultReadTimeout].
 	ReadTimeout time.Duration
 
