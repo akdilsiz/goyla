@@ -153,7 +153,6 @@ func NewClientWithResponse[T any, L Logger](ctx context.Context, lgr L, verbose 
 		copied:  false,
 		headers: make(http.Header),
 		formats: f,
-		apiURL:  apiURL,
 		_url:    u,
 		stats:   opts.Stats,
 	}

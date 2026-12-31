@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"reflect"
 	"runtime"
+	"strings"
 	"sync"
 
 	"github.com/valyala/fasthttp"
@@ -19,7 +21,7 @@ var _ Client = (*client[Response])(nil)
 
 // Logger receives client events tagged with a service and method name.
 // Supply a non-nil implementation that is safe for concurrent use when
-// sharing a client. Arguments can contain full URLs and error details.
+// sharing a client. Request diagnostics exclude URLs, raw errors and bodies.
 //
 // If the logger also implements WithIN(name, version string) L, where L is
 // the logger type passed to the constructor, the client uses the logger
@@ -46,10 +48,8 @@ type client[T any] struct {
 	headers            http.Header
 	formats            formats
 	client             *fasthttp.Client
-	apiURL             string
 	apiToken           string
 	apiSecret          string
-	certificates       []*x509.Certificate
 	insecureSkipVerify bool
 	customName         string
 	fingerprint        *string
@@ -65,9 +65,9 @@ type client[T any] struct {
 // It returns an error if apiURL cannot be parsed. No request is sent until
 // a request method is called.
 //
-// Pass a non-nil lifecycle context and [Logger]. Set verbose to false to
-// avoid printing response bodies to standard error. The same context and
-// logger are used by copies of the client.
+// Pass a non-nil lifecycle context and [Logger]. Verbose mode reports the
+// response size for buffered requests without logging payloads. Copies use
+// the same context and logger.
 func NewClient[L Logger](ctx context.Context, lgr L, verbose bool, apiURL string) (Client, error) {
 	return NewClientWithOptions(ctx, lgr, verbose, apiURL, Options{})
 }
@@ -99,7 +99,7 @@ func (r *client[T]) init(opts Options) {
 	r.client.DialTimeout = r.directDial
 	r.client.RetryIfErr = retryIfNotTimeout
 
-	r.client.Transport = &transport{verbose: r.verbose}
+	r.client.Transport = &transport{verbose: r.verbose, logger: r.lgr}
 }
 
 // ownClient replaces the fasthttp client with a private copy of its settings.
@@ -152,11 +152,9 @@ func (r *client[T]) copy() *client[T] {
 		customName:         r.customName,
 		fingerprint:        r.fingerprint,
 		client:             r.client,
-		apiURL:             r.apiURL,
 		apiToken:           r.apiToken,
 		apiSecret:          r.apiSecret,
 		insecureSkipVerify: r.insecureSkipVerify,
-		certificates:       r.certificates,
 		_url:               r._url,
 		customBody:         nil,
 		stats:              r.stats,
@@ -213,30 +211,29 @@ func (r *client[T]) WithFingerprint(fingerprint string) TypedClient[T] {
 func (r *client[T]) WithCertificateFile(reader io.Reader, insecureSkipVerify bool) (TypedClient[T], error) {
 	ir, err := io.ReadAll(reader)
 	if err != nil {
-		r.lgr.Error("http_client", "WithCertificateFile", err)
+		r.lgr.Error("http_client", "WithCertificateFile", "certificate setup failed")
 		return nil, err
 	}
 
 	cert, err := x509.ParseCertificate(ir)
 	if err != nil {
-		r.lgr.Error("http_client", "WithCertificateFile", err)
+		r.lgr.Error("http_client", "WithCertificateFile", "certificate setup failed")
 		return nil, err
 	}
 
-	r.certificates = append(r.certificates, cert)
-	r.insecureSkipVerify = insecureSkipVerify
-
 	pool, err := x509.SystemCertPool()
 	if err != nil {
-		r.lgr.Error("http_client", "WithCertificate", err)
+		r.lgr.Error("http_client", "WithCertificate", "certificate setup failed")
 		return nil, err
 	}
 
 	pool.AddCert(cert)
 
+	// Publish the new verification settings only after trust setup succeeds.
+	r.insecureSkipVerify = insecureSkipVerify
 	r.ownClient()
 	r.client.TLSConfig = r.tlsConfig(pool)
-	r.client.Transport = &transport{verbose: r.verbose}
+	r.client.Transport = &transport{verbose: r.verbose, logger: r.lgr}
 
 	return r, nil
 }
@@ -245,42 +242,40 @@ func (r *client[T]) WithCertificateFile(reader io.Reader, insecureSkipVerify boo
 func (r *client[T]) WithCertificate(raw []byte, insecureSkipVerify bool) (TypedClient[T], error) {
 	cert, err := x509.ParseCertificate(raw)
 	if err != nil {
-		r.lgr.Error("http_client", "WithCertificate", err)
+		r.lgr.Error("http_client", "WithCertificate", "certificate setup failed")
 		return nil, err
 	}
 
-	r.certificates = append(r.certificates, cert)
-	r.insecureSkipVerify = insecureSkipVerify
-
 	pool, err := x509.SystemCertPool()
 	if err != nil {
-		r.lgr.Error("http_client", "WithCertificate", err)
+		r.lgr.Error("http_client", "WithCertificate", "certificate setup failed")
 		return nil, err
 	}
 
 	pool.AddCert(cert)
 
+	// Publish the new verification settings only after trust setup succeeds.
+	r.insecureSkipVerify = insecureSkipVerify
 	r.ownClient()
 	r.client.TLSConfig = r.tlsConfig(pool)
-	r.client.Transport = &transport{verbose: r.verbose}
+	r.client.Transport = &transport{verbose: r.verbose, logger: r.lgr}
 
 	return r, nil
 }
 
+// WithCustomResponse binds the destination captured at the next request's start.
 func (r *client[T]) WithCustomResponse(body interface{}) TypedClient[T] {
 	if !r.copied {
 		r.lgr.Warn(clientName, "WithCustomResponse", "request not copied")
-		r.customBody = nil
-		return r
-	}
-
-	if reflect.ValueOf(body).Kind() != reflect.Pointer {
+		body = nil
+	} else if reflect.ValueOf(body).Kind() != reflect.Pointer {
 		r.lgr.Warn(clientName, "WithCustomResponse", "request not a pointer")
-		r.customBody = nil
-		return r
+		body = nil
 	}
 
+	r.mut.Lock()
 	r.customBody = body
+	r.mut.Unlock()
 	return r
 }
 
@@ -375,28 +370,26 @@ func (r *client[T]) JSON(headers ...map[string]string) TypedClient[T] {
 
 // Post sends a POST request and decodes the configured response model.
 func (r *client[T]) Post(path string, body interface{}) (*T, int, error) {
-	var err error
-
 	req := fasthttp.AcquireRequest()
 	defer fasthttp.ReleaseRequest(req)
 	resp := fasthttp.AcquireResponse()
 	defer fasthttp.ReleaseResponse(resp)
 
-	req.SetRequestURI(r._url.String() + path)
-	req.Header.SetMethod(fasthttp.MethodPost)
+	target, err := r.prepareRequest(req, fasthttp.MethodPost, path)
+	if err != nil {
+		return nil, -1, err
+	}
 
 	if err = r.setBody(req, body); err != nil {
 		return nil, -1, err
 	}
 
-	r.makeHeaders(&req.Header)
-
 	if err = r.do(req, resp); err != nil {
-		r.lgr.Error("http_client", "Post", fmt.Errorf("http_client POST: %s %v", r.apiURL+path, err))
+		r.lgr.Error("http_client", "Post", "request failed")
 		return nil, -1, err
 	}
 
-	rsp, err := r.response(fasthttp.MethodPost, path, resp)
+	rsp, err := r.response(fasthttp.MethodPost, target, resp)
 	if err != nil {
 		return nil, -1, err
 	}
@@ -406,28 +399,26 @@ func (r *client[T]) Post(path string, body interface{}) (*T, int, error) {
 
 // Put sends a PUT request and decodes the configured response model.
 func (r *client[T]) Put(path string, body interface{}) (*T, int, error) {
-	var err error
-
 	req := fasthttp.AcquireRequest()
 	defer fasthttp.ReleaseRequest(req)
 	resp := fasthttp.AcquireResponse()
 	defer fasthttp.ReleaseResponse(resp)
 
-	req.SetRequestURI(r._url.String() + path)
-	req.Header.SetMethod(fasthttp.MethodPut)
+	target, err := r.prepareRequest(req, fasthttp.MethodPut, path)
+	if err != nil {
+		return nil, -1, err
+	}
 
 	if err = r.setBody(req, body); err != nil {
 		return nil, -1, err
 	}
 
-	r.makeHeaders(&req.Header)
-
 	if err = r.do(req, resp); err != nil {
-		r.lgr.Error("http_client", "Put", fmt.Errorf("http_client PUT: %s %v", r.apiURL+path, err))
+		r.lgr.Error("http_client", "Put", "request failed")
 		return nil, -1, err
 	}
 
-	rsp, err := r.response(fasthttp.MethodPut, path, resp)
+	rsp, err := r.response(fasthttp.MethodPut, target, resp)
 	if err != nil {
 		return nil, -1, err
 	}
@@ -437,28 +428,26 @@ func (r *client[T]) Put(path string, body interface{}) (*T, int, error) {
 
 // Patch sends a PATCH request and decodes the configured response model.
 func (r *client[T]) Patch(path string, body interface{}) (*T, int, error) {
-	var err error
-
 	req := fasthttp.AcquireRequest()
 	defer fasthttp.ReleaseRequest(req)
 	resp := fasthttp.AcquireResponse()
 	defer fasthttp.ReleaseResponse(resp)
 
-	req.SetRequestURI(r._url.String() + path)
-	req.Header.SetMethod(fasthttp.MethodPatch)
+	target, err := r.prepareRequest(req, fasthttp.MethodPatch, path)
+	if err != nil {
+		return nil, -1, err
+	}
 
 	if err = r.setBody(req, body); err != nil {
 		return nil, -1, err
 	}
 
-	r.makeHeaders(&req.Header)
-
 	if err = r.do(req, resp); err != nil {
-		r.lgr.Error("http_client", "Patch", fmt.Errorf("http_client PATCH: %s %v", r.apiURL+path, err))
+		r.lgr.Error("http_client", "Patch", "request failed")
 		return nil, -1, err
 	}
 
-	rsp, err := r.response(fasthttp.MethodPatch, path, resp)
+	rsp, err := r.response(fasthttp.MethodPatch, target, resp)
 	if err != nil {
 		return nil, -1, err
 	}
@@ -502,16 +491,17 @@ func (r *client[T]) requestWithoutBody(method, operation, path string) (*T, int,
 	resp := fasthttp.AcquireResponse()
 	defer fasthttp.ReleaseResponse(resp)
 
-	req.SetRequestURI(r._url.String() + path)
-	req.Header.SetMethod(method)
-	r.makeHeaders(&req.Header)
-
-	if err := r.do(req, resp); err != nil {
-		r.lgr.Error("http_client", operation, fmt.Errorf("http_client %s: %s %v", method, r.apiURL+path, err))
+	target, err := r.prepareRequest(req, method, path)
+	if err != nil {
 		return nil, -1, err
 	}
 
-	rsp, err := r.response(method, path, resp)
+	if err := r.do(req, resp); err != nil {
+		r.lgr.Error("http_client", operation, "request failed")
+		return nil, -1, err
+	}
+
+	rsp, err := r.response(method, target, resp)
 	if err != nil {
 		return nil, -1, err
 	}
@@ -521,11 +511,12 @@ func (r *client[T]) requestWithoutBody(method, operation, path string) (*T, int,
 
 // response decodes the whole response body into a fresh T on every request.
 // Only the default envelope has a data target and a synthetic 401 message.
-func (r *client[T]) response(method string, path string, resp *fasthttp.Response) (*T, error) {
+func (r *client[T]) response(method string, target any, resp *fasthttp.Response) (*T, error) {
 	var result T
 	envelope, standard := any(&result).(*Response)
-	if standard && r.customBody != nil {
-		envelope.Data = &r.customBody
+	if standard && target != nil {
+		// Each response owns its interface slot, not the caller-provided object.
+		envelope.Data = &target
 	}
 
 	body, err := r.formats.readBody(resp)
@@ -535,7 +526,7 @@ func (r *client[T]) response(method string, path string, resp *fasthttp.Response
 	}
 	if standard && len(body) > 0 && resp.StatusCode() == fasthttp.StatusUnauthorized {
 		envelope.Message = new("unauthorized")
-		r.lgr.Error("http_client", "response", fmt.Errorf("response %s: %s", method, r.apiURL+path))
+		r.lgr.Error("http_client", "response", "unauthorized", method, resp.StatusCode())
 	} else if len(body) > 0 {
 		if err := r.decode(body, resp.Header.ContentType(), &result); err != nil {
 			// Decoder errors can include arbitrary excerpts of the response.
@@ -545,13 +536,33 @@ func (r *client[T]) response(method string, path string, resp *fasthttp.Response
 	}
 
 	if resp.StatusCode() >= fasthttp.StatusOK && resp.StatusCode() < fasthttp.StatusMultipleChoices {
-		r.lgr.Info("http_client", "response", fmt.Sprintf("Response %s: %s", method, r.apiURL+path))
+		r.lgr.Info("http_client", "response", "response", method, resp.StatusCode())
 	}
 
 	return &result, nil
 }
 
-func (r *client[T]) makeHeaders(header *fasthttp.RequestHeader) *fasthttp.RequestHeader {
+// prepareRequest checks the exact URI used for dialing before attaching any
+// client headers. Keep byte-for-byte path concatenation for existing callers.
+func (r *client[T]) prepareRequest(req *fasthttp.Request, method, path string) (any, error) {
+	base := r._url
+	if base.Hostname() == "" || (base.Scheme != "http" && base.Scheme != "https") {
+		return nil, errors.New("http_client: an absolute HTTP or HTTPS base URL is required")
+	}
+	// At the end of an authority, a suffix must start a path, query or fragment.
+	if base.Path == "" && base.RawQuery == "" && !base.ForceQuery && base.Fragment == "" {
+		if path != "" && !strings.ContainsRune("/?#", rune(path[0])) {
+			return nil, errors.New("http_client: invalid path after base authority")
+		}
+	}
+	req.Header.SetMethod(method)
+	req.SetRequestURI(base.String() + path)
+	uri := req.URI()
+	if string(uri.Scheme()) != base.Scheme || !strings.EqualFold(string(uri.Host()), base.Host) {
+		return nil, errors.New("http_client: request origin differs from base URL")
+	}
+
+	header := &req.Header
 	r.mut.RLock()
 	defer r.mut.RUnlock()
 
@@ -567,5 +578,5 @@ func (r *client[T]) makeHeaders(header *fasthttp.RequestHeader) *fasthttp.Reques
 		}
 	}
 
-	return header
+	return r.customBody, nil
 }

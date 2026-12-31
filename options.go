@@ -142,6 +142,16 @@ func countConn(stats *ConnStats, conn net.Conn) net.Conn {
 	return &countingConn{Conn: conn, stats: stats}
 }
 
+// dialBudget caps the remaining request time without extending a shorter
+// deadline. Without a positive cap, it preserves the dialer's fallback input.
+func dialBudget(remaining, dialTimeout time.Duration) time.Duration {
+	if dialTimeout > 0 && (remaining <= 0 || dialTimeout < remaining) {
+		return dialTimeout
+	}
+
+	return remaining
+}
+
 // newDialTimeout returns nil (fasthttp default dialing) unless an option needs
 // a custom dialer. Without DialTimeout/TCPKeepAlive it dials exactly like the
 // fasthttp default, so only the counting is added.
@@ -161,9 +171,7 @@ func newDialTimeout(opts Options) fasthttp.DialFuncWithTimeout {
 		var conn net.Conn
 		var err error
 
-		if dialTimeout > 0 {
-			timeout = dialTimeout
-		}
+		timeout = dialBudget(timeout, dialTimeout)
 
 		switch {
 		case dialer != nil:

@@ -142,8 +142,8 @@ func TestCertificateReader(t *testing.T) {
 	assert.Error(t, err, "the original client must not inherit the copy's trust pool")
 }
 
-// TestVerboseBodyLimit verifies that truncation affects diagnostic output only.
-// Keep this test sequential because the transport writes directly to stderr.
+// TestVerboseBodyLimit verifies that diagnostics report size, never payloads.
+// Keep this sequential because the check temporarily captures process stderr.
 func TestVerboseBodyLimit(t *testing.T) {
 	value := strings.Repeat("a", 4096) + "end"
 	body := `{"message":"` + value + `"}`
@@ -151,7 +151,8 @@ func TestVerboseBodyLimit(t *testing.T) {
 		_, _ = io.WriteString(w, body)
 	}))
 	t.Cleanup(srv.Close)
-	c, err := http_client.NewClient(t.Context(), testLogger{}, true, srv.URL)
+	log := &diagnosticLog{}
+	c, err := http_client.NewClient(t.Context(), log, true, srv.URL)
 	require.NoError(t, err)
 
 	capture, err := os.CreateTemp(t.TempDir(), "verbose-*")
@@ -170,7 +171,10 @@ func TestVerboseBodyLimit(t *testing.T) {
 	require.NoError(t, err)
 	output, err := io.ReadAll(capture)
 	require.NoError(t, err)
-	assert.Equal(t, "\n"+body[:4096]+"\n", string(output))
+	assert.Zero(t, len(output), "verbose output must not write response bytes to stderr")
+	messages := strings.Join(log.lines, " ")
+	assert.Contains(t, messages, "bytes=")
+	assert.NotContains(t, messages, "aaaaaaaa")
 }
 
 // TestFailedDialStats ensures direct and proxy dial failures never count as open connections.
