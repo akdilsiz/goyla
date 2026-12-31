@@ -20,7 +20,7 @@ func (quietLogger) Error(string, string, ...any) {}
 // ExampleNewClient decodes the data field while keeping the default envelope.
 func ExampleNewClient() {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = fmt.Fprint(w, `{"success":true,"data":{"name":"Ada"}}`)
+		_, _ = fmt.Fprint(w, `{"success":true,"data":{"name":"Hakan"}}`)
 	}))
 	defer server.Close()
 
@@ -43,13 +43,13 @@ func ExampleNewClient() {
 		return
 	}
 	fmt.Println(user.Name)
-	// Output: Ada
+	// Output: Hakan
 }
 
 // ExampleNewClientWithResponse reads a custom envelope with no data field.
 func ExampleNewClientWithResponse() {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = fmt.Fprint(w, `{"items":["Ada","Lin"],"next":"page-2"}`)
+		_, _ = fmt.Fprint(w, `{"items":["Hakan","Batuhan"],"next":"page-2"}`)
 	}))
 	defer server.Close()
 
@@ -75,13 +75,13 @@ func ExampleNewClientWithResponse() {
 		return
 	}
 	fmt.Println(page.Items, page.Next)
-	// Output: [Ada Lin] page-2
+	// Output: [Hakan Batuhan] page-2
 }
 
 // ExampleResponse_MarshallJSON encodes the envelope, including its metadata.
 func ExampleResponse_MarshallJSON() {
 	resp := &httpclient.Response{Success: true}
-	resp.WithData([]string{"Ada", "Lin"}).WithTotalCount(2)
+	resp.WithData([]string{"Bilge", "Alp"}).WithTotalCount(2)
 
 	body, err := resp.MarshallJSON()
 	if err != nil {
@@ -89,7 +89,7 @@ func ExampleResponse_MarshallJSON() {
 		return
 	}
 	fmt.Println(string(body))
-	// Output: {"success":true,"data":["Ada","Lin"],"total_count":2}
+	// Output: {"success":true,"data":["Bilge","Alp"],"total_count":2}
 }
 
 // ExampleWithResponseFormat reads XML on one copy of an otherwise JSON client.
@@ -97,7 +97,7 @@ func ExampleWithResponseFormat() {
 	const contentType = "Content-Type"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set(contentType, "application/xml")
-		_, _ = fmt.Fprint(w, `<book id="7"><title>Ada</title></book>`)
+		_, _ = fmt.Fprint(w, `<book id="7"><title>Alphan</title></book>`)
 	}))
 	defer server.Close()
 
@@ -121,7 +121,7 @@ func ExampleWithResponseFormat() {
 		return
 	}
 	fmt.Println(book.ID, book.Title)
-	// Output: 7 Ada
+	// Output: 7 Alphan
 }
 
 // ExampleStreamJSONL processes each record without building a result slice.

@@ -63,6 +63,10 @@ type Options struct {
 	// apply to proxied connections.
 	TCPKeepAlive time.Duration
 
+	// Proxy enables an explicit or environment-selected proxy. A nil pointer
+	// keeps the direct dialer and never reads proxy environment settings.
+	Proxy *ProxyOptions
+
 	// Stats collects connection counts. Leave it nil to disable counting.
 	Stats *ConnStats
 }
@@ -71,8 +75,10 @@ type Options struct {
 // serve many requests. The zero value is ready for concurrent use. Share a
 // pointer across clients to aggregate their counters; do not copy it after use.
 type ConnStats struct {
-	opened atomic.Int64
-	closed atomic.Int64
+	opened      atomic.Int64
+	closed      atomic.Int64
+	proxyOpened atomic.Int64
+	proxyClosed atomic.Int64
 }
 
 // Opened returns how many connections were opened.
@@ -86,16 +92,32 @@ func (s *ConnStats) Closed() int64 {
 	return s.closed.Load()
 }
 
+// ProxyOpened returns the number of successfully established proxy tunnels.
+func (s *ConnStats) ProxyOpened() int64 {
+	return s.proxyOpened.Load()
+}
+
+// ProxyClosed returns the number of established tunnels closed so far.
+func (s *ConnStats) ProxyClosed() int64 {
+	return s.proxyClosed.Load()
+}
+
 // countingConn counts its first Close; fasthttp may close a connection twice.
 type countingConn struct {
 	net.Conn
-	stats *ConnStats
-	once  sync.Once
+	stats   *ConnStats
+	once    sync.Once
+	proxied bool
 }
 
 func (c *countingConn) Close() error {
 	err := c.Conn.Close()
-	c.once.Do(func() { c.stats.closed.Add(1) })
+	c.once.Do(func() {
+		c.stats.closed.Add(1)
+		if c.proxied {
+			c.stats.proxyClosed.Add(1)
+		}
+	})
 
 	return err
 }
@@ -120,22 +142,6 @@ func countConn(stats *ConnStats, conn net.Conn) net.Conn {
 	return &countingConn{Conn: conn, stats: stats}
 }
 
-// countDial wraps dial for counting; nil stats or nil dial leaves it as is.
-func countDial(stats *ConnStats, dial fasthttp.DialFunc) fasthttp.DialFunc {
-	if stats == nil || dial == nil {
-		return dial
-	}
-
-	return func(addr string) (net.Conn, error) {
-		conn, err := dial(addr)
-		if err != nil {
-			return nil, err
-		}
-
-		return countConn(stats, conn), nil
-	}
-}
-
 // newDialTimeout returns nil (fasthttp default dialing) unless an option needs
 // a custom dialer. Without DialTimeout/TCPKeepAlive it dials exactly like the
 // fasthttp default, so only the counting is added.
@@ -149,12 +155,14 @@ func newDialTimeout(opts Options) fasthttp.DialFuncWithTimeout {
 		dialer = &fasthttp.TCPDialer{Concurrency: 1000, KeepAlive: opts.TCPKeepAlive}
 	}
 
+	// Do not retain the caller's proxy configuration in the direct dialer.
+	dialTimeout, stats := opts.DialTimeout, opts.Stats
 	return func(addr string, timeout time.Duration) (net.Conn, error) {
 		var conn net.Conn
 		var err error
 
-		if opts.DialTimeout > 0 {
-			timeout = opts.DialTimeout
+		if dialTimeout > 0 {
+			timeout = dialTimeout
 		}
 
 		switch {
@@ -170,7 +178,7 @@ func newDialTimeout(opts Options) fasthttp.DialFuncWithTimeout {
 			return nil, err
 		}
 
-		return countConn(opts.Stats, conn), nil
+		return countConn(stats, conn), nil
 	}
 }
 

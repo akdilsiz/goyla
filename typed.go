@@ -14,9 +14,10 @@ import (
 // Use Copy before changing a shared configuration. Do not reconfigure a
 // client while it is serving requests.
 type TypedClient[T any] interface {
-	// WithProxy routes requests through a non-nil HTTP CONNECT proxy URL.
-	// It replaces the direct dialer, so DialTimeout and TCPKeepAlive no
-	// longer apply. Connection statistics are still collected if enabled.
+	// WithProxy routes subsequent requests through an HTTP, HTTPS, SOCKS5
+	// or SOCKS5H proxy. A nil or invalid URL makes subsequent requests fail
+	// instead of dialing directly. Use [WithProxyOptions] for immediate
+	// validation and [WithoutProxy] for an explicitly direct copy.
 	WithProxy(proxyURL *url.URL) TypedClient[T]
 
 	// WithFingerprint requires a lowercase hexadecimal SHA-256 digest of
@@ -90,6 +91,13 @@ type TypedClient[T any] interface {
 	// cause the request to be sent again.
 	Get(path string) (*T, int, error)
 
+	// Ping sends an HTTP HEAD using the client's context and transport.
+	// Pass nil for the base URL, or a string or *string to append a path.
+	// A nil *string or empty string also leaves the base URL unchanged.
+	// HEAD has no response body. Check the HTTP status, not the model fields.
+	// A non-2xx status is returned as received, without falling back to GET.
+	Ping(path any) (*T, int, error)
+
 	// Delete sends a DELETE without a body. It is not retried.
 	Delete(path string) (*T, int, error)
 }
@@ -151,6 +159,11 @@ func NewClientWithResponse[T any, L Logger](ctx context.Context, lgr L, verbose 
 	}
 
 	r.init(opts)
+	if opts.Proxy != nil {
+		if err := r.configureProxy(*opts.Proxy); err != nil {
+			return nil, err
+		}
+	}
 
 	return r, nil
 }

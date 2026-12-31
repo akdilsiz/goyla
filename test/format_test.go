@@ -34,8 +34,8 @@ type book struct {
 
 // TestIndependentFormats checks different encoders and decoders across copies.
 func TestIndependentFormats(t *testing.T) {
-	const raw = `<book id="5"><title>Ada</title></book>`
-	const object = `{"id":5,"title":"Ada"}`
+	const raw = `<book id="5"><title>Alphan</title></book>`
+	const object = `{"id":5,"title":"Alphan"}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		assert.NoError(t, err)
@@ -68,8 +68,8 @@ func TestIndependentFormats(t *testing.T) {
 		RequestFormat: http_client.FormatJSON, ResponseFormat: http_client.FormatXML,
 	})
 	require.NoError(t, err)
-	input := book{ID: 5, Title: "Ada"}
-	want := book{XMLName: xml.Name{Local: "book"}, ID: 5, Title: "Ada"}
+	input := book{ID: 5, Title: "Alphan"}
+	want := book{XMLName: xml.Name{Local: "book"}, ID: 5, Title: "Alphan"}
 	both, err := http_client.WithFormat(base, http_client.FormatXML)
 	require.NoError(t, err)
 	got, status, err := both.Copy().Put("/both", input)
@@ -190,16 +190,16 @@ func TestBufferedJSONL(t *testing.T) {
 			assert.Equal(t, jsonlType, r.Header.Get(contentHeader))
 			body, err := io.ReadAll(r.Body)
 			assert.NoError(t, err)
-			assert.Equal(t, "{\"id\":1,\"name\":\"Ada\"}\n{\"id\":2,\"name\":\"Lin\"}\n", string(body))
+			assert.Equal(t, "{\"id\":1,\"name\":\"Alphan\"}\n{\"id\":2,\"name\":\"Bilge\"}\n", string(body))
 			_, _ = w.Write(body)
 		default:
-			_, _ = io.WriteString(w, "{\"id\":1,\"name\":\"Ada\"}\r\n{\"id\":2,\"name\":\"Lin\"}")
+			_, _ = io.WriteString(w, "{\"id\":1,\"name\":\"Alphan\"}\r\n{\"id\":2,\"name\":\"Bilge\"}")
 		}
 	}))
 	t.Cleanup(srv.Close)
 	base, err := http_client.NewClientWithResponse[[]user](t.Context(), testLogger{}, false, srv.URL, http_client.Options{ResponseFormat: http_client.FormatJSONL, MaxJSONLLineBytes: 64})
 	require.NoError(t, err)
-	want := []user{{ID: 1, Name: "Ada"}, {ID: 2, Name: "Lin"}}
+	want := []user{{ID: 1, Name: "Alphan"}, {ID: 2, Name: "Bilge"}}
 	got, _, err := base.Get("/")
 	require.NoError(t, err)
 	assert.Equal(t, &want, got)
