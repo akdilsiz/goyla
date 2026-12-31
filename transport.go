@@ -15,7 +15,8 @@ type transport struct {
 }
 
 func (r *transport) RoundTrip(hc *fasthttp.HostClient, req *fasthttp.Request, resp *fasthttp.Response) (bool, error) {
-	if !r.verbose {
+	// Reading Body here would consume streams and bypass their size limits.
+	if !r.verbose || resp.StreamBody {
 		retry, err := fasthttp.DefaultTransport.RoundTrip(hc, req, resp)
 		if err != nil {
 			// Return fasthttp's own retry decision so idempotent requests are retried on a
