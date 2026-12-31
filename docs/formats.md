@@ -93,10 +93,10 @@ client, err := httpclient.NewClientWithResponse[Book](ctx, logger, false, baseUR
 if err != nil {
     return err
 }
-book, status, err := client.Post("/books", Book{Title: "Ada"})
+book, status, err := client.Post("/books", Book{Title: "Alphan"})
 ```
 
-A reply such as `<book id="7"><title>Ada</title></book>` populates `*Book`.
+A reply such as `<book id="7"><title>Alphan</title></book>` populates `*Book`.
 Check `err` and `status` before reading fields. The decoder requires a single
 root, uses strict XML parsing and rejects top-level directives such as DOCTYPE.
 An `XMLName` tag checks the expected root. The built-in `Response` is not an
@@ -113,7 +113,7 @@ xmlClient, err := httpclient.WithFormat(client, httpclient.FormatXML)
 if err != nil {
     return err
 }
-book, status, err := xmlClient.Put("/books/7", Book{ID: 7, Title: "Ada"})
+book, status, err := xmlClient.Put("/books/7", Book{ID: 7, Title: "Alphan"})
 ```
 
 `WithRequestFormat` changes only the outbound format. `WithResponseFormat`

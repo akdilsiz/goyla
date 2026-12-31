@@ -69,6 +69,18 @@
 // after retryable connection failures. Timeouts and HTTP status codes do not
 // trigger retries. A failed write may still have reached the server.
 //
+// # Proxy routing
+//
+// By default no proxy is used and no proxy environment variables are read.
+// Set [Options.Proxy] at construction or use [WithProxyOptions] to configure
+// a separate client copy. [ProxyOptions.FromEnvironment] opts in to HTTP_PROXY,
+// HTTPS_PROXY and NO_PROXY. Explicit bypasses and [WithoutProxy] allow direct
+// connections; a failed negotiation never falls back to direct dialing.
+//
+// HTTPS proxies and HTTPS origins use separate TLS configurations. Prefer an
+// HTTPS proxy for credentials. HTTP CONNECT and SOCKS5 authentication do not
+// encrypt credentials on the link to the proxy.
+//
 // # TLS and logging
 //
 // Use HTTPS for credentials. Keep normal certificate and hostname checks

@@ -14,9 +14,10 @@ import (
 // Use Copy before changing a shared configuration. Do not reconfigure a
 // client while it is serving requests.
 type TypedClient[T any] interface {
-	// WithProxy routes requests through a non-nil HTTP CONNECT proxy URL.
-	// It replaces the direct dialer, so DialTimeout and TCPKeepAlive no
-	// longer apply. Connection statistics are still collected if enabled.
+	// WithProxy routes subsequent requests through an HTTP, HTTPS, SOCKS5
+	// or SOCKS5H proxy. A nil or invalid URL makes subsequent requests fail
+	// instead of dialing directly. Use [WithProxyOptions] for immediate
+	// validation and [WithoutProxy] for an explicitly direct copy.
 	WithProxy(proxyURL *url.URL) TypedClient[T]
 
 	// WithFingerprint requires a lowercase hexadecimal SHA-256 digest of
@@ -158,6 +159,11 @@ func NewClientWithResponse[T any, L Logger](ctx context.Context, lgr L, verbose 
 	}
 
 	r.init(opts)
+	if opts.Proxy != nil {
+		if err := r.configureProxy(*opts.Proxy); err != nil {
+			return nil, err
+		}
+	}
 
 	return r, nil
 }

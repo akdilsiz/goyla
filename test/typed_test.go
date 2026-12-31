@@ -28,7 +28,7 @@ type userResponse struct {
 // TestTypedMethods checks the complete response model after fluent configuration.
 func TestTypedMethods(t *testing.T) {
 	const traceHeader = "X-Test-Trace"
-	body := []byte(`{"name":"Ada"}`)
+	body := []byte(`{"name":"Hakan"}`)
 	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 		t.Run(method, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -42,7 +42,7 @@ func TestTypedMethods(t *testing.T) {
 				} else {
 					assert.Equal(t, body, got)
 				}
-				_, _ = io.WriteString(w, `{"result":{"id":42,"name":"Ada"},"cursor":"next"}`)
+				_, _ = io.WriteString(w, `{"result":{"id":42,"name":"Hakan"},"cursor":"next"}`)
 			}))
 			t.Cleanup(srv.Close)
 
@@ -66,7 +66,7 @@ func TestTypedMethods(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusOK, status)
-			assert.Equal(t, &userResponse{Result: user{ID: 42, Name: "Ada"}, Cursor: "next"}, result)
+			assert.Equal(t, &userResponse{Result: user{ID: 42, Name: "Hakan"}, Cursor: "next"}, result)
 			assert.Equal(t, int64(1), stats.Opened())
 		})
 	}
@@ -75,7 +75,7 @@ func TestTypedMethods(t *testing.T) {
 // TestDefaultResponseTarget keeps the original Client and data-only behavior.
 func TestDefaultResponseTarget(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"success":true,"data":{"id":42,"name":"Ada"}}`)
+		_, _ = io.WriteString(w, `{"success":true,"data":{"id":42,"name":"Hakan"}}`)
 	}))
 	t.Cleanup(srv.Close)
 
@@ -87,7 +87,7 @@ func TestDefaultResponseTarget(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, status)
 	assert.True(t, resp.GetSuccess())
-	assert.Equal(t, user{ID: 42, Name: "Ada"}, target)
+	assert.Equal(t, user{ID: 42, Name: "Hakan"}, target)
 }
 
 // TestTypedStatus ensures each call gets a new model, including error responses.
@@ -140,7 +140,7 @@ func TestTypedArray(t *testing.T) {
 		name, payload string
 		want          []user
 	}{
-		{"list", `[{"id":7,"name":"Ada"},{"id":9,"name":"Lin"}]`, []user{{ID: 7, Name: "Ada"}, {ID: 9, Name: "Lin"}}},
+		{"list", `[{"id":7,"name":"Hakan"},{"id":9,"name":"Batuhan"}]`, []user{{ID: 7, Name: "Hakan"}, {ID: 9, Name: "Batuhan"}}},
 		{"empty", `[]`, []user{}},
 		{"null", `null`, nil},
 	} {

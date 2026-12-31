@@ -13,7 +13,6 @@ import (
 	"sync"
 
 	"github.com/valyala/fasthttp"
-	"github.com/valyala/fasthttp/fasthttpproxy"
 )
 
 var _ Client = (*client[Response])(nil)
@@ -56,6 +55,8 @@ type client[T any] struct {
 	fingerprint        *string
 	customBody         interface{}
 	stats              *ConnStats
+	directDial         fasthttp.DialFuncWithTimeout
+	proxy              *proxyRoute
 
 	_url *url.URL
 }
@@ -94,7 +95,8 @@ func (r *client[T]) init(opts Options) {
 	r.client.MaxConnDuration = positiveOr(opts.MaxConnDuration, DefaultMaxConnDuration)
 	r.client.MaxIdleConnDuration = positiveOr(opts.MaxIdleConnDuration, DefaultMaxIdleConnDuration)
 	r.client.ConnPoolStrategy = fasthttp.FIFO
-	r.client.DialTimeout = newDialTimeout(opts)
+	r.directDial = newDialTimeout(opts)
+	r.client.DialTimeout = r.directDial
 	r.client.RetryIfErr = retryIfNotTimeout
 
 	r.client.Transport = &transport{verbose: r.verbose}
@@ -158,6 +160,8 @@ func (r *client[T]) copy() *client[T] {
 		_url:               r._url,
 		customBody:         nil,
 		stats:              r.stats,
+		directDial:         r.directDial,
+		proxy:              r.proxy,
 	}
 }
 
@@ -185,13 +189,11 @@ func (r *client[T]) tlsConfig(pool *x509.CertPool) *tls.Config {
 	return cfg
 }
 
+// WithProxy keeps the original fluent signature. Invalid configuration installs
+// a failing dialer, so ignoring the return value cannot cause a direct request.
 func (r *client[T]) WithProxy(proxyURL *url.URL) TypedClient[T] {
-	r.ownClient()
-
-	// fasthttp prefers DialTimeout over Dial, so it is cleared for the proxy dialer to apply.
-	r.client.DialTimeout = nil
-	r.client.Dial = countDial(r.stats, fasthttpproxy.FasthttpHTTPDialer(proxyURL.String()))
-
+	// configureProxy preserves the error for the next request.
+	_ = r.configureProxy(ProxyOptions{URL: proxyURL})
 	return r
 }
 
@@ -554,7 +556,8 @@ func (r *client[T]) makeHeaders(header *fasthttp.RequestHeader) *fasthttp.Reques
 	defer r.mut.RUnlock()
 
 	for k, v := range r.headers {
-		if len(v) == 0 {
+		// Proxy authorization belongs to the CONNECT handshake only.
+		if len(v) == 0 || k == fasthttp.HeaderProxyAuthorization {
 			continue
 		}
 

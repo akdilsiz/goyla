@@ -72,7 +72,7 @@ func TestRequestHeaders(t *testing.T) {
 // TestInvalidResponseTarget ensures invalid bindings fall back to generic data.
 func TestInvalidResponseTarget(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"data":{"name":"Ada"}}`)
+		_, _ = io.WriteString(w, `{"data":{"name":"Bilge"}}`)
 	}))
 	t.Cleanup(srv.Close)
 	base, err := http_client.NewClient(t.Context(), testLogger{}, false, srv.URL)
@@ -85,7 +85,7 @@ func TestInvalidResponseTarget(t *testing.T) {
 		resp, status, err := c.Get("/")
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusOK, status)
-		assert.Equal(t, map[string]any{"name": "Ada"}, resp.GetDataFromPointer())
+		assert.Equal(t, map[string]any{"name": "Bilge"}, resp.GetDataFromPointer())
 		assert.Equal(t, user{}, target)
 	}
 }
@@ -113,7 +113,7 @@ func TestInvalidURLAndJSON(t *testing.T) {
 // TestCertificateReader checks reader failures, invalid DER and HTTPS with an explicit pin.
 func TestCertificateReader(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"name":"Ada"}`)
+		_, _ = io.WriteString(w, `{"name":"Bilge"}`)
 	}))
 	t.Cleanup(srv.Close)
 	base, err := http_client.NewClientWithResponse[user](t.Context(), testLogger{}, false, srv.URL, http_client.Options{})
@@ -136,7 +136,7 @@ func TestCertificateReader(t *testing.T) {
 	got, status, err := c.Get("/")
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, status)
-	assert.Equal(t, &user{Name: "Ada"}, got)
+	assert.Equal(t, &user{Name: "Bilge"}, got)
 
 	_, _, err = base.Get("/")
 	assert.Error(t, err, "the original client must not inherit the copy's trust pool")
