@@ -44,7 +44,8 @@
 //
 // Give the client an absolute base URL without a trailing slash, query or
 // fragment. The client appends each path directly, so start paths with a
-// slash. Encode query parameters with [net/url.Values.Encode].
+// slash. Encode query parameters with [net/url.Values.Encode]. A path may
+// not change the scheme, host or port of the configured base URL.
 //
 // By default, Post, Put and Patch accept []byte or nil. Explicit formats can
 // also encode Go values. [TypedClient.JSON] and [TypedClient.Binary] set
@@ -87,8 +88,7 @@
 // enabled. [TypedClient.WithFingerprint] can additionally require a specific
 // certificate in the server's chain.
 //
-// Keep verbose mode off for sensitive traffic. Legacy buffered responses
-// may write up to 4096 bytes to standard error, bypassing [Logger]. Explicitly
-// bounded and streaming responses skip this output. Filter logger arguments
-// and returned errors before storing them.
+// Verbose mode reports buffered response sizes through [Logger] without
+// printing bodies to standard error. Filter returned errors before storing
+// them: they can contain sensitive details even when client logs do not.
 package http_client

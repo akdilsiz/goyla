@@ -163,17 +163,21 @@ failure returns `nil, -1, err`.
 
 - Use an absolute base URL without a trailing slash or query string. The
   client appends the path directly. Start paths with `/` and encode query
-  values with `url.Values.Encode()`.
+  values with `url.Values.Encode()`. The effective scheme, host and port must
+  match the base URL before any client headers are attached. This applies to
+  `Ping` and `StreamJSONL` too. To change hosts, create a separate client.
 - `Get`, `Ping` and `Delete` take a path. `Post`, `Put` and `Patch` also take a body.
 - `Copy()` clones the current headers and clears the custom response target.
   Configure the base once, then create a copy **before** setting request-only
-  headers. Do not share a mutable copy or response destination across requests.
+  headers. Each request captures its data destination before dispatch. A later
+  binding does not retarget an earlier response, but the destination object
+  itself is not cloned. Use a separate copy and pointer for each request.
 - `AddRequestHeader` replaces a value; `RemoveRequestHeader` deletes it.
   `JSON` and `Binary` accept an optional header map. Only the first map is used.
 - `Auth(token, secret)` sets `x-api-token` and `x-api-secret`, not a Bearer
   header. `OTC(session)` sets `x-otc-session`. Use HTTPS and attach credentials
   to a request copy, not a base shared across users.
-- `WithCustomName("catalog")` sets `Client` to `go-http-client/catalog/0.3.0`.
+- `WithCustomName("catalog")` sets `Client` to `go-http-client/catalog/0.4.1`.
   `User-Agent` also includes the operating system and architecture.
 
 ## Binary requests and MessagePack

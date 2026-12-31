@@ -51,6 +51,7 @@ A five-second context created at startup expires five seconds after creation,
 not five seconds after each request starts. For a long-lived client, use a
 lifecycle context and configure the read, write and dial timeouts separately.
 
+A direct `DialTimeout` cannot extend a shorter request deadline.
 A context canceled before dispatch prevents the request. A deadline bounds the
 request, but canceling the context alone does not interrupt an ordinary in-flight
 fasthttp operation. [StreamJSONL](formats.md) also interrupts
@@ -157,9 +158,8 @@ signature `(service, method string, args ...any)`. The optional `WithIN` method
 is used when its return type matches the constructor's logger type. Use a
 logger safe for concurrent calls if you share the client.
 
-Keep `verbose` off for sensitive traffic. It writes up to 4,096 bytes of a
-legacy buffered response directly to standard error, bypassing the logger.
-Explicit response formats, bounded reads and streams skip this output.
-The client does not log decoder errors or raw bodies on decode failure.
-Returned errors may contain server data, and logger arguments may contain
-URLs. Avoid secrets in URLs and filter events before storing them.
+Starting in v0.4.1, verbose mode sends the method, status and buffered byte
+count to `Logger.Info` instead of writing response bytes to standard error.
+Bounded and streamed responses are not read for diagnostics. Request logs
+omit URLs, response bodies and raw errors. The error returned to the caller
+may still contain sensitive details; filter it before storage.

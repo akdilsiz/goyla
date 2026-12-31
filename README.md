@@ -1,12 +1,14 @@
 # go-http-client
 
 [Requests and responses](docs/requests.md) ·
-[Transport and TLS](docs/transport.md) · [Go reference](https://pkg.go.dev/github.com/akdilsiz/go-http-client)
+[Formats and streaming](docs/formats.md) ·
+[Transport and TLS](docs/transport.md) ·
+[Go reference](https://pkg.go.dev/github.com/akdilsiz/go-http-client)
 
-A Go client for APIs that return JSON objects with fields such as `success`,
-`message` and `data`. It uses [fasthttp](https://github.com/valyala/fasthttp)
-to reuse connections. Set headers on a request copy and decode `data` directly
-into a Go struct.
+A Go HTTP client built on [fasthttp](https://github.com/valyala/fasthttp).
+Decode the `data` field of a JSON response or model the entire response with
+Go generics. You can also send and receive XML, JSON Lines and binary data,
+or process JSON Lines one record at a time.
 
 ## Install
 
@@ -15,7 +17,7 @@ application's `go.mod`.
 
 ```sh
 cd "${APP_DIR:?Set APP_DIR to your Go module directory}" &&
-  test -f go.mod && go get github.com/akdilsiz/go-http-client@v0.1.0
+  test -f go.mod && go get github.com/akdilsiz/go-http-client@v0.4.0
 ```
 
 ## Make a request
@@ -50,7 +52,7 @@ func main() {
 			http.NotFound(w, r)
 			return
 		}
-		fmt.Fprint(w, `{"success":true,"data":{"name":"Ada"}}`)
+		fmt.Fprint(w, `{"success":true,"data":{"name":"Bilge"}}`)
 	}))
 	defer server.Close()
 
@@ -73,14 +75,26 @@ func main() {
 		fmt.Println("Request failed:", status)
 		return
 	}
-	fmt.Println(user.Name) // Ada
+	fmt.Println(user.Name) // Bilge
 }
 ```
 
 `WithCustomResponse` targets the **`data` field**, not the entire response.
-Call it on a fresh `Copy()` with a non-nil pointer. Copies share the connection
-pool but have independent headers. The third constructor argument disables
-verbose output when set to `false`.
+Use a fresh `Copy()` and a separate non-nil destination pointer for each
+concurrent request. Copies share the connection pool but have independent
+headers. For a bare object, an array or a different response envelope, use
+`NewClientWithResponse[T]` to decode the entire body into `T`.
+
+## What's new in v0.4.0
+
+- `client.Ping(nil)` sends HTTP HEAD to the base URL, including its path.
+  `client.Ping("/health")` appends `/health`. Check the returned status and
+  error; the client does not retry HEAD as GET.
+- Configure an HTTP, HTTPS, SOCKS5 or SOCKS5H proxy with `Options.Proxy` or
+  `WithProxyOptions`. Environment-based proxy selection is opt-in.
+
+If you implement `TypedClient[T]` yourself, add `Ping(path any) (*T, int, error)`
+to your implementation and mocks. Use named fields in `Options` literals.
 
 ## Guides
 
@@ -88,10 +102,15 @@ verbose output when set to `false`.
 | --- | --- |
 | Send JSON or bytes, add headers, interpret errors and empty bodies | [Requests and responses](docs/requests.md) |
 | Set deadlines, tune the pool, use a proxy or pin a certificate | [Transport and TLS](docs/transport.md) |
+| Choose a format or charset, limit response size or stream records | [Formats and streaming](docs/formats.md) |
 
-**Logging:** even with verbose output disabled, the logger can receive full
-URLs and malformed response bodies. Filter sensitive values before recording
-any events.
+## Logging in v0.4.0
+
+Pass `false` as the third constructor argument to disable verbose output.
+For legacy buffered responses, verbose mode can write up to 4,096 bytes to
+standard error, bypassing your logger. Even with verbose mode off, logger
+events can contain full URLs and returned errors can include server data.
+Redact sensitive values before logging. The example discards logger events.
 
 ## License
 
