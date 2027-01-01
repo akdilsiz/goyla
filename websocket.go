@@ -139,28 +139,35 @@ func DialWebSocket[T any](ctx context.Context, c TypedClient[T], path string, op
 }
 
 // dialSocket binds the proxy and upgrade to the same cancellation budget.
-// An invalid legacy proxy installs a rejecting dialer; never bypass it.
+// A rejected legacy proxy configuration must never become a direct dial.
 func (r *client[T]) dialSocket(ctx context.Context, endpoint string, timeout time.Duration) (*websocket.Conn, error) {
 	attempt, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var stop func() bool
 	d := websocket.Dialer{TLSClientConfig: r.client.TLSConfig}
 	d.NetDialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		dial := r.client.DialTimeout
-		if r.proxy != nil {
-			dial = r.proxyDial(ctx)
+		if r.proxyErr != nil {
+			return nil, r.proxyErr
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 		var conn net.Conn
 		var err error
-		if dial == nil {
-			conn, err = (&net.Dialer{}).DialContext(ctx, network, addr)
+		if r.proxy != nil && !r.proxy.bypasses(addr) {
+			// The attempt context already bounds the complete tunnel setup.
+			conn, err = r.proxyDial(ctx)(addr, 0)
 		} else {
-			deadline, _ := ctx.Deadline()
-			remaining := time.Until(deadline)
-			if remaining <= 0 {
-				return nil, context.DeadlineExceeded
+			// fasthttp's duration-only dial uses a detached context. Preserve
+			// its IPv4 selection and settings on configured and bypass routes.
+			if r.directDial != nil || r.proxy != nil {
+				network = "tcp4"
 			}
-			conn, err = dial(addr, remaining)
+			direct := net.Dialer{Timeout: positiveOr(r.dialTimeout, 0), KeepAlive: positiveOr(r.tcpKeepAlive, 0)}
+			conn, err = direct.DialContext(ctx, network, addr)
+			if err == nil {
+				conn = countConn(r.stats, conn)
+			}
 		}
 		if err != nil {
 			return nil, err
@@ -177,6 +184,11 @@ func (r *client[T]) dialSocket(ctx context.Context, endpoint string, timeout tim
 		// The dialer returns a detached in-memory body, not the live connection.
 		_ = resp.Body.Close()
 	}
+	// A rejected upgrade is final even when the dialer spent the remaining
+	// attempt budget reading its error body. Session cancellation still wins.
+	if ctx.Err() == nil && resp != nil && err != nil {
+		return nil, fmt.Errorf("goyla: WebSocket upgrade failed (HTTP %d)", resp.StatusCode)
+	}
 	if attempt.Err() != nil {
 		if conn != nil {
 			_ = conn.Close()
@@ -184,9 +196,6 @@ func (r *client[T]) dialSocket(ctx context.Context, endpoint string, timeout tim
 		return nil, attempt.Err()
 	}
 	if err != nil {
-		if resp != nil {
-			return nil, fmt.Errorf("goyla: WebSocket upgrade failed (HTTP %d)", resp.StatusCode)
-		}
 		return nil, err
 	}
 	if resp.Header.Get(fasthttp.HeaderSecWebSocketExtensions) != "" || conn.Subprotocol() != "" {
@@ -251,7 +260,8 @@ func (s *WebSocket) reconnect(dial func() (*websocket.Conn, error), delay *time.
 func retrySocket(err error) bool {
 	// net/http reports a dropped upgrade before the status line as EOF,
 	// not necessarily as a net.Error. A received HTTP rejection is terminal.
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+	var transient transientProxyError
+	if errors.As(err, &transient) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
 	}
 	var networkError net.Error

@@ -7,15 +7,69 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/valyala/fasthttp"
 	"golang.org/x/net/proxy"
 )
+
+// transientProxyError keeps the existing message without retaining the
+// proxy address or credentials. Only WebSocket reconnects use this type.
+type transientProxyError string
+
+// Error returns a fixed diagnostic, never the underlying network error.
+func (e transientProxyError) Error() string { return string(e) }
+
+// retryProxyTransport classifies failures before an HTTP CONNECT response.
+// Unknown DNS failures and missing records are not evidence of a short outage.
+func retryProxyTransport(err error) bool {
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	var dns *net.DNSError
+	if errors.As(err, &dns) {
+		return !dns.IsNotFound && (dns.IsTemporary || dns.IsTimeout)
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var code syscall.Errno
+	if !errors.As(err, &code) {
+		return false
+	}
+	switch code {
+	case syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.ECONNABORTED,
+		syscall.ENETUNREACH, syscall.EHOSTUNREACH, syscall.EPIPE, syscall.ETIMEDOUT:
+		return true
+	}
+	return runtime.GOOS == "windows" && retryWinsock(code)
+}
+
+// retryWinsock maps native Windows socket errors, which are distinct from
+// the POSIX compatibility constants in Go's Windows syscall package.
+func retryWinsock(code syscall.Errno) bool {
+	const (
+		netUnreachable  = 10051
+		connAborted     = 10053
+		connReset       = 10054
+		timedOut        = 10060
+		connRefused     = 10061
+		hostUnreachable = 10065
+	)
+	switch code {
+	case netUnreachable, connAborted, connReset, timedOut, connRefused, hostUnreachable:
+		return true
+	default:
+		return false
+	}
+}
 
 // connect budgets TCP dialing separately from proxy TLS and tunnel negotiation.
 // Never forward the proxy's raw error or challenge headers to application logs.
@@ -34,9 +88,16 @@ func (p *proxyRoute) connect(ctx context.Context, addr string, timeout time.Dura
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		var dns *net.DNSError
+		if errors.As(err, &dns) && (dns.IsNotFound || errors.Is(err, context.Canceled)) {
+			return nil, errors.New("http_client: proxy dial failed")
+		}
 		var netErr net.Error
 		if errors.As(err, &netErr) && netErr.Timeout() {
 			return nil, context.DeadlineExceeded
+		}
+		if retryProxyTransport(err) {
+			return nil, transientProxyError("http_client: proxy dial failed")
 		}
 		return nil, errors.New("http_client: proxy dial failed")
 	}
@@ -82,11 +143,22 @@ func (p *proxyRoute) negotiate(ctx context.Context, raw net.Conn, addr string) (
 		req.Header.Set(fasthttp.HeaderProxyAuthorization, "Basic "+base64.StdEncoding.EncodeToString([]byte(credentials)))
 	}
 	if err := req.Write(conn); err != nil {
+		if retryProxyTransport(err) {
+			return nil, transientProxyError("http_client: proxy CONNECT write failed")
+		}
 		return nil, errors.New("http_client: proxy CONNECT write failed")
 	}
 
 	// Keep the header parser bounded and preserve any read-ahead for the target.
 	reader := bufio.NewReaderSize(conn, 16<<10)
+	// fasthttp collapses first-read errors into EOF. Inspect the original
+	// cause without consuming any bytes; partial replies remain terminal.
+	if _, err := reader.Peek(1); err != nil {
+		if retryProxyTransport(err) {
+			return nil, transientProxyError("http_client: invalid proxy CONNECT response")
+		}
+		return nil, errors.New("http_client: invalid proxy CONNECT response")
+	}
 	var reply fasthttp.Response
 	reply.SkipBody = true
 	if err := reply.Read(reader); err != nil {

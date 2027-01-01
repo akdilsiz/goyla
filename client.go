@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/valyala/fasthttp"
 )
@@ -57,6 +58,9 @@ type client[T any] struct {
 	customBody         interface{}
 	stats              *ConnStats
 	directDial         fasthttp.DialFuncWithTimeout
+	dialTimeout        time.Duration
+	tcpKeepAlive       time.Duration
+	proxyErr           error
 	proxy              *proxyRoute
 
 	_url *url.URL
@@ -96,6 +100,9 @@ func (r *client[T]) init(opts Options) {
 	r.client.MaxConnDuration = positiveOr(opts.MaxConnDuration, DefaultMaxConnDuration)
 	r.client.MaxIdleConnDuration = positiveOr(opts.MaxIdleConnDuration, DefaultMaxIdleConnDuration)
 	r.client.ConnPoolStrategy = fasthttp.FIFO
+	// WebSocket TCP dials need the caller context, not just a duration.
+	r.dialTimeout = opts.DialTimeout
+	r.tcpKeepAlive = opts.TCPKeepAlive
 	r.directDial = newDialTimeout(opts)
 	r.client.DialTimeout = r.directDial
 	r.client.RetryIfErr = retryIfNotTimeout
@@ -160,6 +167,9 @@ func (r *client[T]) copy() *client[T] {
 		customBody:         nil,
 		stats:              r.stats,
 		directDial:         r.directDial,
+		dialTimeout:        r.dialTimeout,
+		tcpKeepAlive:       r.tcpKeepAlive,
+		proxyErr:           r.proxyErr,
 		proxy:              r.proxy,
 	}
 }

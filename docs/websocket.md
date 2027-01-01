@@ -102,9 +102,20 @@ session to apply new settings.
 | Network error, missed pong, interrupted handshake or abnormal disconnect | Retry with backoff. |
 | Going away (1001), service restart (1012), try again later (1013) | Retry with backoff. |
 | Normal closure (1000), protocol, policy, size or application close | End the session and return the error. |
-| HTTP upgrade rejection, including redirects, 401, 429 or 503 | Stop. No redirect, credential forwarding to a new host or fallback to HTTP. |
+| Temporary proxy DNS error, DNS timeout or transient proxy TCP failure | Retry through the same proxy. Never switch to a direct connection. |
+| Proxy name not found or other permanent DNS error | Stop. Correct the proxy configuration before dialing again. |
+| Transport loss before the first byte of an HTTP CONNECT reply | Retry through the same proxy. A partial or malformed reply is not a retry signal. |
+| Invalid proxy configuration or a rejected CONNECT | Stop. Only an explicit route change can select a direct connection. |
+| HTTP upgrade rejection, including redirects, 401, 429 or 503 | Stop even if reading the error body times out. Never follow a redirect. |
 | Certificate verification or pin mismatch | Stop before sending the upgrade to that peer. |
 | Caller cancellation, client cancellation or `Close` | Stop waiting or dialing; do not start another connection. |
+
+An attempt timeout before the server sends a response is different from a
+rejection. During reconnect, a timeout without a response can be retried.
+Canceling the session also interrupts direct TCP setup when connection
+counters, dial options or an explicit proxy bypass are in use. A positive
+`Options.DialTimeout` can shorten the direct TCP phase. With no explicit
+TCP timeout, the handshake timeout and context deadline bound that phase.
 
 Retries start at 100 ms and double up to 25 seconds. A short-lived upgrade
 does not reset the delay. After a connection lasts at least `PongTimeout`,
