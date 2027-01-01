@@ -1,6 +1,7 @@
 # WebSockets
 
-[Requests](requests.md) · [Transport and TLS](transport.md)
+[Requests](requests.md) · [Transport and TLS](transport.md) ·
+[Writer algorithm and diagrams](websocket-writer.md)
 
 Use `goyla.DialWebSocket` with a client from one of Goyla's constructors.
 An HTTPS base URL opens a secure WebSocket (WSS). HTTP opens WS; use it
@@ -128,6 +129,9 @@ for admission. Limit concurrent callers separately.
 - **Shutdown:** `Close`, cancellation or a terminal error wakes blocked and
   queued writers. Reads can drain already buffered messages before returning
   the terminal error.
+
+See the [writer algorithm](websocket-writer.md) for the two write paths,
+what happens when a timeout races with pickup, and when buffers can be reused.
 
 ## Reconnection and delivery
 
