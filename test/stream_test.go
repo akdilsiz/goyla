@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/akdilsiz/go-http-client"
+	"github.com/akdilsiz/goyla"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -34,14 +34,14 @@ func TestStreamJSONL(t *testing.T) {
 	t.Cleanup(srv.Close)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	stats := &http_client.ConnStats{}
-	base, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, true, srv.URL, http_client.Options{Stats: stats})
+	stats := &goyla.ConnStats{}
+	base, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, true, srv.URL, goyla.Options{Stats: stats})
 	require.NoError(t, err)
 	c, err := base.Copy().WithCertificate(srv.Certificate().Raw, false)
 	require.NoError(t, err)
 	c.AddRequestHeader("X-Test-Mode", "stream")
 	var got []user
-	err = http_client.StreamJSONL[user](ctx, c, "/events", func(item user) error {
+	err = goyla.StreamJSONL[user](ctx, c, "/events", func(item user) error {
 		got = append(got, item)
 		if len(got) == 1 {
 			close(first)
@@ -73,11 +73,11 @@ func TestStreamCancellation(t *testing.T) {
 			defer stop()
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			c, err := http_client.NewClient(baseCtx, testLogger{}, false, srv.URL)
+			c, err := goyla.NewClient(baseCtx, testLogger{}, false, srv.URL)
 			require.NoError(t, err)
 			done := make(chan error, 1)
 			go func() {
-				done <- http_client.StreamJSONL(ctx, c, "/", func(user) error { return errors.New("unexpected item") })
+				done <- goyla.StreamJSONL(ctx, c, "/", func(user) error { return errors.New("unexpected item") })
 			}()
 			select {
 			case <-ready:
@@ -128,10 +128,10 @@ func TestStreamFailures(t *testing.T) {
 				_, _ = io.WriteString(w, tc.body)
 			}))
 			t.Cleanup(srv.Close)
-			c, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, http_client.Options{MaxResponseBytes: tc.limit, MaxJSONLLineBytes: tc.line})
+			c, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, goyla.Options{MaxResponseBytes: tc.limit, MaxJSONLLineBytes: tc.line})
 			require.NoError(t, err)
 			calls := 0
-			err = http_client.StreamJSONL(t.Context(), c, "/", func(value int) error {
+			err = goyla.StreamJSONL(t.Context(), c, "/", func(value int) error {
 				calls++
 				assert.Equal(t, calls, value)
 				if tc.name == "callback" {
@@ -163,14 +163,14 @@ func TestStreamValidation(t *testing.T) {
 	t.Cleanup(srv.Close)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	c, err := http_client.NewClient(t.Context(), testLogger{}, false, srv.URL)
+	c, err := goyla.NewClient(t.Context(), testLogger{}, false, srv.URL)
 	require.NoError(t, err)
 	visit := func(int) error { return errors.New("unexpected record") }
-	assert.ErrorIs(t, http_client.StreamJSONL(ctx, c, "/", visit), context.Canceled)
-	assert.Error(t, http_client.StreamJSONL[int](t.Context(), c, "/", nil))
-	stopped, err := http_client.NewClient(ctx, testLogger{}, false, srv.URL)
+	assert.ErrorIs(t, goyla.StreamJSONL(ctx, c, "/", visit), context.Canceled)
+	assert.Error(t, goyla.StreamJSONL[int](t.Context(), c, "/", nil))
+	stopped, err := goyla.NewClient(ctx, testLogger{}, false, srv.URL)
 	require.NoError(t, err)
-	assert.ErrorIs(t, http_client.StreamJSONL(t.Context(), stopped, "/", visit), context.Canceled)
+	assert.ErrorIs(t, goyla.StreamJSONL(t.Context(), stopped, "/", visit), context.Canceled)
 }
 
 // TestStreamProxy ensures stream setup honors the configured CONNECT dialer.
@@ -181,12 +181,12 @@ func TestStreamProxy(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	proxy, tunnels := startConnectProxy(t)
-	base, err := http_client.NewClient(t.Context(), testLogger{}, false, srv.URL)
+	base, err := goyla.NewClient(t.Context(), testLogger{}, false, srv.URL)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var got []int
-	err = http_client.StreamJSONL(ctx, base.Copy().WithProxy(proxy), "/", func(n int) error {
+	err = goyla.StreamJSONL(ctx, base.Copy().WithProxy(proxy), "/", func(n int) error {
 		got = append(got, n)
 		cancel()
 		return nil
@@ -205,14 +205,14 @@ func TestTruncatedReplies(t *testing.T) {
 		_, _ = io.WriteString(w, "1\n2")
 	}))
 	t.Cleanup(srv.Close)
-	c, err := http_client.NewClientWithResponse[[]int](t.Context(), testLogger{}, false, srv.URL, http_client.Options{ResponseFormat: http_client.FormatJSONL})
+	c, err := goyla.NewClientWithResponse[[]int](t.Context(), testLogger{}, false, srv.URL, goyla.Options{ResponseFormat: goyla.FormatJSONL})
 	require.NoError(t, err)
 	got, status, err := c.Get("/")
 	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	assert.Nil(t, got)
 	assert.Equal(t, -1, status)
 	var items []int
-	err = http_client.StreamJSONL(t.Context(), c, "/", func(n int) error {
+	err = goyla.StreamJSONL(t.Context(), c, "/", func(n int) error {
 		items = append(items, n)
 		return nil
 	})

@@ -1,4 +1,4 @@
-module github.com/akdilsiz/go-http-client
+module github.com/akdilsiz/goyla
 
 go 1.27.1
 

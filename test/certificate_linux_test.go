@@ -18,7 +18,7 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/akdilsiz/go-http-client"
+	"github.com/akdilsiz/goyla"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -50,10 +50,10 @@ func TestCertificatePoolFailure(t *testing.T) {
 	der := srv.Certificate().Raw
 	for _, method := range []string{"WithCertificate", "WithCertificateFile"} {
 		t.Run(method, func(t *testing.T) {
-			c, err := http_client.NewClient(ctx, testLogger{}, false, srv.URL)
+			c, err := goyla.NewClient(ctx, testLogger{}, false, srv.URL)
 			require.NoError(t, err)
 
-			var updated http_client.Client
+			var updated goyla.Client
 			if method == "WithCertificate" {
 				updated, err = c.WithCertificate(der, true)
 			} else {
@@ -115,7 +115,7 @@ func checkRestoreVerification(t *testing.T) {
 			defer cancel()
 			// A missing file plus the empty test directory yields an empty pool.
 			t.Setenv("SSL_CERT_FILE", "absent")
-			c, err := http_client.NewClient(ctx, testLogger{}, false, srv.URL)
+			c, err := goyla.NewClient(ctx, testLogger{}, false, srv.URL)
 			require.NoError(t, err)
 			_, err = c.WithCertificate(der, true)
 			require.NoError(t, err)
@@ -131,7 +131,7 @@ func checkRestoreVerification(t *testing.T) {
 			case "parse":
 				raw = []byte("invalid DER")
 			}
-			var updated http_client.Client
+			var updated goyla.Client
 			switch {
 			case tc.fail == "read":
 				updated, err = c.WithCertificateFile(iotest.ErrReader(io.ErrUnexpectedEOF), false)

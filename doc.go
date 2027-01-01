@@ -1,4 +1,4 @@
-// Package http_client sends HTTP requests through a reusable fasthttp client
+// Package goyla sends HTTP requests through a reusable fasthttp client
 // and decodes JSON, JSON Lines, XML or binary replies into Go values.
 //
 // # Choosing a response model
@@ -91,4 +91,4 @@
 // Verbose mode reports buffered response sizes through [Logger] without
 // printing bodies to standard error. Filter returned errors before storing
 // them: they can contain sensitive details even when client logs do not.
-package http_client
+package goyla

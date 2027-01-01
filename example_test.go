@@ -1,4 +1,4 @@
-package http_client_test
+package goyla_test
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 
-	httpclient "github.com/akdilsiz/go-http-client"
+	"github.com/akdilsiz/goyla"
 )
 
 // quietLogger discards events so the examples print only their results.
@@ -24,7 +24,7 @@ func ExampleNewClient() {
 	}))
 	defer server.Close()
 
-	client, err := httpclient.NewClient(context.Background(), quietLogger{}, false, server.URL)
+	client, err := goyla.NewClient(context.Background(), quietLogger{}, false, server.URL)
 	if err != nil {
 		fmt.Println("Could not create client")
 		return
@@ -57,8 +57,8 @@ func ExampleNewClientWithResponse() {
 		Items []string `json:"items"`
 		Next  string   `json:"next"`
 	}
-	client, err := httpclient.NewClientWithResponse[Page](
-		context.Background(), quietLogger{}, false, server.URL, httpclient.Options{},
+	client, err := goyla.NewClientWithResponse[Page](
+		context.Background(), quietLogger{}, false, server.URL, goyla.Options{},
 	)
 	if err != nil {
 		fmt.Println("Could not create client")
@@ -80,7 +80,7 @@ func ExampleNewClientWithResponse() {
 
 // ExampleResponse_MarshallJSON encodes the envelope, including its metadata.
 func ExampleResponse_MarshallJSON() {
-	resp := &httpclient.Response{Success: true}
+	resp := &goyla.Response{Success: true}
 	resp.WithData([]string{"Bilge", "Alp"}).WithTotalCount(2)
 
 	body, err := resp.MarshallJSON()
@@ -105,12 +105,12 @@ func ExampleWithResponseFormat() {
 		ID    int    `xml:"id,attr"`
 		Title string `xml:"title"`
 	}
-	base, err := httpclient.NewClientWithResponse[Book](context.Background(), quietLogger{}, false, server.URL, httpclient.Options{})
+	base, err := goyla.NewClientWithResponse[Book](context.Background(), quietLogger{}, false, server.URL, goyla.Options{})
 	if err != nil {
 		fmt.Println("Could not create client")
 		return
 	}
-	client, err := httpclient.WithResponseFormat(base, httpclient.FormatXML)
+	client, err := goyla.WithResponseFormat(base, goyla.FormatXML)
 	if err != nil {
 		fmt.Println("Invalid format")
 		return
@@ -135,7 +135,7 @@ func ExampleStreamJSONL() {
 	defer server.Close()
 
 	ctx := context.Background()
-	client, err := httpclient.NewClient(ctx, quietLogger{}, false, server.URL)
+	client, err := goyla.NewClient(ctx, quietLogger{}, false, server.URL)
 	if err != nil {
 		fmt.Println("Could not create client")
 		return
@@ -143,7 +143,7 @@ func ExampleStreamJSONL() {
 	type Event struct {
 		ID int `json:"id"`
 	}
-	err = httpclient.StreamJSONL(ctx, client, "/events", func(event Event) error {
+	err = goyla.StreamJSONL(ctx, client, "/events", func(event Event) error {
 		fmt.Println(event.ID)
 		return nil
 	})
@@ -164,13 +164,13 @@ func ExampleWithRequestCharset() {
 	}))
 	defer server.Close()
 
-	base, err := httpclient.NewClientWithResponse[string](context.Background(), quietLogger{}, false,
-		server.URL, httpclient.Options{RequestFormat: httpclient.FormatJSON})
+	base, err := goyla.NewClientWithResponse[string](context.Background(), quietLogger{}, false,
+		server.URL, goyla.Options{RequestFormat: goyla.FormatJSON})
 	if err != nil {
 		fmt.Println("Could not create client")
 		return
 	}
-	client, err := httpclient.WithRequestCharset(base, "US-ASCII")
+	client, err := goyla.WithRequestCharset(base, "US-ASCII")
 	if err != nil {
 		fmt.Println("Invalid charset")
 		return

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/akdilsiz/go-http-client"
+	"github.com/akdilsiz/goyla"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -51,7 +51,7 @@ func TestRequestLogPrivacy(t *testing.T) {
 	log := &diagnosticLog{}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	c, err := http_client.NewClient(ctx, log, false, srv.URL)
+	c, err := goyla.NewClient(ctx, log, false, srv.URL)
 	require.NoError(t, err)
 	_, status, err := c.Get("/" + marker + "?q=" + marker)
 	require.NoError(t, err)
@@ -64,7 +64,7 @@ func TestRequestLogPrivacy(t *testing.T) {
 	_, err = c.WithCertificateFile(iotest.ErrReader(readErr), false)
 	assert.ErrorIs(t, err, readErr)
 	cancel()
-	for _, send := range []func(string, any) (*http_client.Response, int, error){c.Post, c.Put, c.Patch} {
+	for _, send := range []func(string, any) (*goyla.Response, int, error){c.Post, c.Put, c.Patch} {
 		_, _, err = send("/"+marker, nil)
 		assert.ErrorIs(t, err, context.Canceled)
 	}
@@ -89,7 +89,7 @@ func TestResponseTargetOwnership(t *testing.T) {
 		_, _ = io.WriteString(w, `{"data":{"name":"Bilge"}}`)
 	}))
 	t.Cleanup(srv.Close)
-	base, err := http_client.NewClient(t.Context(), testLogger{}, false, srv.URL)
+	base, err := goyla.NewClient(t.Context(), testLogger{}, false, srv.URL)
 	require.NoError(t, err)
 	c := base.Copy()
 	var first, second user
@@ -114,29 +114,29 @@ func TestRequestOrigin(t *testing.T) {
 	t.Cleanup(srv.Close)
 	u, err := url.Parse(srv.URL)
 	require.NoError(t, err)
-	c, err := http_client.NewClient(t.Context(), testLogger{}, false, u.Scheme+"://"+u.Hostname())
+	c, err := goyla.NewClient(t.Context(), testLogger{}, false, u.Scheme+"://"+u.Hostname())
 	require.NoError(t, err)
 	const markerHeader = "X-Local-Probe"
 	c.AddRequestHeader(markerHeader, "synthetic")
 	path := ":" + u.Port() + "/probe"
-	for _, send := range []func(string, any) (*http_client.Response, int, error){c.Post, c.Put, c.Patch} {
+	for _, send := range []func(string, any) (*goyla.Response, int, error){c.Post, c.Put, c.Patch} {
 		result, status, err := send(path, nil)
 		assert.Error(t, err)
 		assert.Nil(t, result)
 		assert.Equal(t, -1, status)
 	}
-	for _, send := range []func(string) (*http_client.Response, int, error){c.Get, c.Delete} {
+	for _, send := range []func(string) (*goyla.Response, int, error){c.Get, c.Delete} {
 		_, _, err := send(path)
 		assert.Error(t, err)
 	}
 	_, _, err = c.Ping(path)
 	assert.Error(t, err)
-	err = http_client.StreamJSONL(t.Context(), c, path, func(int) error { return nil })
+	err = goyla.StreamJSONL(t.Context(), c, path, func(int) error { return nil })
 	assert.Error(t, err)
 	assert.Zero(t, hits.Load(), "a path must not change the configured port")
 
 	// A legitimate suffix after a base path must keep working.
-	valid, err := http_client.NewClient(t.Context(), testLogger{}, false, srv.URL+"/api/")
+	valid, err := goyla.NewClient(t.Context(), testLogger{}, false, srv.URL+"/api/")
 	require.NoError(t, err)
 	_, status, err := valid.Get("users?name=Bilge")
 	require.NoError(t, err)
@@ -159,7 +159,7 @@ func TestInFlightResponseTarget(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	base, err := http_client.NewClient(t.Context(), testLogger{}, false, srv.URL)
+	base, err := goyla.NewClient(t.Context(), testLogger{}, false, srv.URL)
 	require.NoError(t, err)
 	var first, second user
 	c := base.Copy().WithCustomResponse(&first)

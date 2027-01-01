@@ -1,11 +1,11 @@
-module github.com/akdilsiz/go-http-client/test
+module github.com/akdilsiz/goyla/test
 
 go 1.27.1
 
-replace github.com/akdilsiz/go-http-client => ../
+replace github.com/akdilsiz/goyla => ../
 
 require (
-	github.com/akdilsiz/go-http-client v0.0.0
+	github.com/akdilsiz/goyla v0.0.0
 	github.com/stretchr/testify v1.12.1
 )
 

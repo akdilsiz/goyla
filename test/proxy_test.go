@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/akdilsiz/go-http-client"
+	"github.com/akdilsiz/goyla"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -35,12 +35,12 @@ func TestProxyFailClosed(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(srv.Close)
-	c, err := http_client.NewClient(t.Context(), testLogger{}, false, srv.URL)
+	c, err := goyla.NewClient(t.Context(), testLogger{}, false, srv.URL)
 	require.NoError(t, err)
 	_, _, err = c.Get("/")
 	require.NoError(t, err)
 	for _, u := range []*url.URL{nil, {}, {Scheme: "http"}, {Scheme: "file", Host: "localhost"}, {Scheme: "http", Host: "localhost:0"}, {Scheme: "http", Host: "localhost:70000"}, {Scheme: "http", Host: "localhost:"}, {Scheme: "http", Host: "localhost", Path: "/other"}, {Scheme: "http", Host: "bad host"}, {Scheme: "http", Host: "localhost", RawQuery: "a=b"}} {
-		_, err := http_client.WithProxyOptions(c, http_client.ProxyOptions{URL: u})
+		_, err := goyla.WithProxyOptions(c, goyla.ProxyOptions{URL: u})
 		assert.Error(t, err)
 		bad := c.Copy().WithProxy(u)
 		got, status, err := bad.Copy().Get("/")
@@ -54,20 +54,20 @@ func TestProxyFailClosed(t *testing.T) {
 // TestProxyValidation rejects inconsistent options without dialing a real proxy.
 func TestProxyValidation(t *testing.T) {
 	u := &url.URL{Scheme: "http", Host: "localhost"}
-	for _, opts := range []http_client.ProxyOptions{
+	for _, opts := range []goyla.ProxyOptions{
 		{}, {URL: u, FromEnvironment: true}, {URL: u, ConnectTimeout: -1}, {URL: u, DialTimeout: -1},
 		{URL: u, TLSConfig: &tls.Config{}}, {URL: &url.URL{Scheme: "https", Host: "localhost"}, TLSConfig: &tls.Config{InsecureSkipVerify: true}},
 		{URL: u, NoProxy: []string{"localhost:0"}}, {URL: u, NoProxy: []string{"127.0.0.1/99"}},
 		{URL: &url.URL{Scheme: "http", Host: "localhost", User: url.User("bad:name")}},
 		{URL: &url.URL{Scheme: "socks5", Host: "localhost", User: url.User("missing-password")}},
 	} {
-		c, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, "http://127.0.0.1", http_client.Options{Proxy: &opts})
+		c, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, "http://127.0.0.1", goyla.Options{Proxy: &opts})
 		assert.Error(t, err)
 		assert.Nil(t, c)
 	}
-	_, err := http_client.WithoutProxy[book](nil)
+	_, err := goyla.WithoutProxy[book](nil)
 	assert.Error(t, err)
-	_, err = http_client.WithProxyOptions[book](nil, http_client.ProxyOptions{URL: u})
+	_, err = goyla.WithProxyOptions[book](nil, goyla.ProxyOptions{URL: u})
 	assert.Error(t, err)
 }
 
@@ -96,11 +96,11 @@ func TestProxySetupCancellation(t *testing.T) {
 			if mode == "timeout" {
 				limit = 150 * time.Millisecond
 			}
-			c, err := http_client.NewClientWithOptions(baseCtx, testLogger{}, false, "http://127.0.0.1:1", http_client.Options{Proxy: &http_client.ProxyOptions{URL: u, ConnectTimeout: limit}})
+			c, err := goyla.NewClientWithOptions(baseCtx, testLogger{}, false, "http://127.0.0.1:1", goyla.Options{Proxy: &goyla.ProxyOptions{URL: u, ConnectTimeout: limit}})
 			require.NoError(t, err)
 			start := time.Now()
 			if mode == "stream" {
-				err = http_client.StreamJSONL(ctx, c, "/", func(int) error { return errors.New("unexpected data") })
+				err = goyla.StreamJSONL(ctx, c, "/", func(int) error { return errors.New("unexpected data") })
 			} else {
 				_, _, err = c.Get("/")
 			}
@@ -129,8 +129,8 @@ func TestProxyCredentials(t *testing.T) {
 	require.NoError(t, err)
 	u.User = url.UserPassword(name, password)
 	logger := &captureLogger{}
-	stats := &http_client.ConnStats{}
-	c, err := http_client.NewClientWithOptions(t.Context(), logger, false, "http://127.0.0.1:1", http_client.Options{Stats: stats, Proxy: &http_client.ProxyOptions{URL: u}})
+	stats := &goyla.ConnStats{}
+	c, err := goyla.NewClientWithOptions(t.Context(), logger, false, "http://127.0.0.1:1", goyla.Options{Stats: stats, Proxy: &goyla.ProxyOptions{URL: u}})
 	require.NoError(t, err)
 	_, _, err = c.Get("/")
 	require.Error(t, err)
@@ -178,8 +178,8 @@ func TestHTTPSProxyTLS(t *testing.T) {
 	t.Cleanup(proxy.Close)
 	u, err := url.Parse(proxy.URL)
 	require.NoError(t, err)
-	stats := &http_client.ConnStats{}
-	base, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, target.URL, http_client.Options{Stats: stats})
+	stats := &goyla.ConnStats{}
+	base, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, target.URL, goyla.Options{Stats: stats})
 	require.NoError(t, err)
 	base, err = base.WithCertificate(target.Certificate().Raw, false)
 	require.NoError(t, err)
@@ -189,7 +189,7 @@ func TestHTTPSProxyTLS(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(proxy.Certificate())
 	cfg := &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
-	proxied, err := http_client.WithProxyOptions(base, http_client.ProxyOptions{URL: u, TLSConfig: cfg})
+	proxied, err := goyla.WithProxyOptions(base, goyla.ProxyOptions{URL: u, TLSConfig: cfg})
 	require.NoError(t, err)
 	assert.Empty(t, cfg.ServerName)
 	_, _, err = proxied.Copy().WithFingerprint("wrong").Get("/")
@@ -213,16 +213,16 @@ func TestProxyRouteCopies(t *testing.T) {
 	}))
 	t.Cleanup(target.Close)
 	u, tunnels := startConnectProxy(t)
-	stats := &http_client.ConnStats{}
-	base, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, target.URL, http_client.Options{
+	stats := &goyla.ConnStats{}
+	base, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, target.URL, goyla.Options{
 		Stats: stats, DialTimeout: time.Second, TCPKeepAlive: time.Second,
 	})
 	require.NoError(t, err)
-	proxied, err := http_client.WithProxyOptions(base, http_client.ProxyOptions{URL: u, TCPKeepAlive: time.Second})
+	proxied, err := goyla.WithProxyOptions(base, goyla.ProxyOptions{URL: u, TCPKeepAlive: time.Second})
 	require.NoError(t, err)
-	direct, err := http_client.WithoutProxy(proxied)
+	direct, err := goyla.WithoutProxy(proxied)
 	require.NoError(t, err)
-	for _, c := range []http_client.Client{proxied, base, direct, proxied.Copy()} {
+	for _, c := range []goyla.Client{proxied, base, direct, proxied.Copy()} {
 		_, status, err := c.Get("/")
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusNoContent, status)
@@ -240,7 +240,7 @@ func TestProxyRouteCopies(t *testing.T) {
 	} {
 		t.Run(tc.rule, func(t *testing.T) {
 			before := tunnels.Load()
-			c, err := http_client.WithProxyOptions(base, http_client.ProxyOptions{URL: u, NoProxy: []string{tc.rule}})
+			c, err := goyla.WithProxyOptions(base, goyla.ProxyOptions{URL: u, NoProxy: []string{tc.rule}})
 			require.NoError(t, err)
 			_, status, err := c.Get("/")
 			require.NoError(t, err)
@@ -258,27 +258,27 @@ func TestProxyEnvironment(t *testing.T) {
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	t.Cleanup(target.Close)
 	proxy, tunnels := startConnectProxy(t)
-	opts := http_client.Options{Proxy: &http_client.ProxyOptions{FromEnvironment: true}}
+	opts := goyla.Options{Proxy: &goyla.ProxyOptions{FromEnvironment: true}}
 	for _, bad := range []string{"", "http://[invalid"} {
 		t.Setenv("HTTP_PROXY", bad)
-		_, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, target.URL, opts)
+		_, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, target.URL, opts)
 		assert.Error(t, err)
 	}
 	t.Setenv("HTTP_PROXY", proxy.String())
-	base, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, target.URL, opts)
+	base, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, target.URL, opts)
 	require.NoError(t, err)
 	t.Setenv("NO_PROXY", "127.0.0.0/8, localhost")
-	bypass, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, target.URL, opts)
+	bypass, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, target.URL, opts)
 	require.NoError(t, err)
 	t.Setenv("REQUEST_METHOD", "GET")
-	_, err = http_client.NewClientWithOptions(t.Context(), testLogger{}, false, target.URL, opts)
+	_, err = goyla.NewClientWithOptions(t.Context(), testLogger{}, false, target.URL, opts)
 	assert.Error(t, err)
-	_, err = http_client.NewClientWithOptions(t.Context(), testLogger{}, false, "invalid", opts)
+	_, err = goyla.NewClientWithOptions(t.Context(), testLogger{}, false, "invalid", opts)
 	assert.Error(t, err)
 	t.Setenv("REQUEST_METHOD", "")
-	direct, err := http_client.NewClient(t.Context(), testLogger{}, false, target.URL)
+	direct, err := goyla.NewClient(t.Context(), testLogger{}, false, target.URL)
 	require.NoError(t, err)
-	for _, c := range []http_client.Client{direct, bypass, base} {
+	for _, c := range []goyla.Client{direct, bypass, base} {
 		_, status, err := c.Get("/")
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusNoContent, status)
@@ -288,7 +288,7 @@ func TestProxyEnvironment(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", proxy.String())
 	tlsTarget := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	t.Cleanup(tlsTarget.Close)
-	proxied, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, tlsTarget.URL, opts)
+	proxied, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, tlsTarget.URL, opts)
 	require.NoError(t, err)
 	proxied, err = proxied.WithCertificate(tlsTarget.Certificate().Raw, false)
 	require.NoError(t, err)
@@ -314,7 +314,7 @@ func TestProxyIPv6(t *testing.T) {
 	t.Cleanup(proxy.Close)
 	u, err := url.Parse(proxy.URL)
 	require.NoError(t, err)
-	c, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, "http://127.0.0.1:1", http_client.Options{Proxy: &http_client.ProxyOptions{URL: u, DualStack: true}})
+	c, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, "http://127.0.0.1:1", goyla.Options{Proxy: &goyla.ProxyOptions{URL: u, DualStack: true}})
 	require.NoError(t, err)
 	_, _, err = c.Get("/")
 	assert.ErrorContains(t, err, "407")

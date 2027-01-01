@@ -10,9 +10,9 @@ function uses the imports and `quietLogger` from the [quickstart](../README.md).
 
 ```go
 // newAPIClient returns a reusable client and its connection counters.
-func newAPIClient(ctx context.Context, baseURL string) (httpclient.Client, *httpclient.ConnStats, error) {
-	stats := &httpclient.ConnStats{}
-	client, err := httpclient.NewClientWithOptions(ctx, quietLogger{}, false, baseURL, httpclient.Options{
+func newAPIClient(ctx context.Context, baseURL string) (goyla.Client, *goyla.ConnStats, error) {
+	stats := &goyla.ConnStats{}
+	client, err := goyla.NewClientWithOptions(ctx, quietLogger{}, false, baseURL, goyla.Options{
 		DialTimeout:        2 * time.Second,
 		ReadTimeout:        5 * time.Second,
 		WriteTimeout:       5 * time.Second,
@@ -71,7 +71,7 @@ all calls, or `WithProxyOptions` to create a separate pool without changing
 the original client. Both validate configuration before dialing.
 
 ```go
-proxied, err := httpclient.WithProxyOptions(client, httpclient.ProxyOptions{
+proxied, err := goyla.WithProxyOptions(client, goyla.ProxyOptions{
     URL:            proxyURL,
     DialTimeout:    3 * time.Second,
     ConnectTimeout: 5 * time.Second,
