@@ -57,13 +57,6 @@ type TypedClient[T any] interface {
 	// TLS or proxy settings on the copy gives it a separate pool.
 	Copy() TypedClient[T]
 
-	// OTC sets the x-otc-session header for subsequent requests.
-	OTC(session string) TypedClient[T]
-
-	// Auth sets x-api-token and x-api-secret, not a Bearer token. Apply it
-	// to a request copy so credentials do not persist on the base client.
-	Auth(token, secret string) TypedClient[T]
-
 	// AddRequestHeader sets a header, replacing any previous values.
 	AddRequestHeader(key, value string) TypedClient[T]
 

@@ -117,9 +117,9 @@ Origin trust and pinning still apply independently inside the tunnel.
   domain includes its subdomains; `.example.org` matches subdomains only.
   Hostnames and IPs may include a port. CIDRs apply to literal addresses, not
   DNS results. Loopback traffic is not exempt unless explicitly matched.
-- `client.Copy().WithProxy(proxyURL)` remains available. It cannot return a
-  configuration error, so invalid inputs fail on use. Use `WithoutProxy`
-  for a direct copy; it restores the original dial settings.
+- `client.Copy().WithProxy(proxyURL)` reports invalid proxy settings on the
+  next request. Use `WithProxyOptions` to validate settings immediately or
+  `WithoutProxy` for a direct copy with the original dial settings.
 - `ConnStats.Opened()` and `Closed()` include direct and tunneled connections.
   `ProxyOpened()` and `ProxyClosed()` count the subset of established tunnels,
   not individual requests. Failed negotiations are not counted as open.
@@ -144,12 +144,11 @@ configure a client key for mutual TLS.
 standard chain and hostname verification. Pinning is a separate check, not a
 replacement for hostname verification.
 
-Starting in v0.4.1, if you pass `false` to either certificate method after
-opting out, the original client resumes verification even if the update
-fails. It stops reusing unverified connections and keeps its previous trust
-roots and pin. The failed call returns `nil` and the error; it does not add
-the new certificate. Earlier copies are unaffected. Handle the error before
-sending another request.
+If you disabled verification, passing `false` to either certificate method
+restores it even if the update fails. On failure, the client stops reusing
+unverified connections, keeps its previous trust roots and pin, and does not
+add the new certificate. The method returns `nil` and the error. Existing
+copies are unaffected. Handle the error before sending another request.
 
 Obtain the expected pin from a trusted source before connecting. The pin must
 match the leaf certificate or a certificate linked to it by consecutive valid
@@ -161,12 +160,14 @@ certificate rotation: one fingerprint is active at a time.
 ## Logger and verbose output
 
 Pass a non-nil logger implementing `Info`, `Warn` and `Error`, each with the
-signature `(service, method string, args ...any)`. The optional `WithIN` method
-is used when its return type matches the constructor's logger type. Use a
-logger safe for concurrent calls if you share the client.
+signature `(service, method string, args ...any)`. The service name is `goyla`,
+including when you use `WithCustomName`. If the optional `WithIN` method
+returns the same logger type passed to the constructor, Goyla uses the logger
+returned by `WithIN("goyla", goyla.Version)`. Use a logger safe for concurrent
+calls if you share the client.
 
-Starting in v0.4.1, verbose mode sends the method, status and buffered byte
-count to `Logger.Info` instead of writing response bytes to standard error.
-Bounded and streamed responses are not read for diagnostics. Request logs
-omit URLs, response bodies and raw errors. The error returned to the caller
-may still contain sensitive details; filter it before storage.
+Verbose mode sends the method, status and buffered byte count to `Logger.Info`.
+It does not print response bodies to standard error or read bounded or streamed
+responses for diagnostics. Request logs omit URLs, response bodies and raw
+errors. Returned errors can contain sensitive details; filter them before
+storage.

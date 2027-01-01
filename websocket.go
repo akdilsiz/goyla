@@ -27,6 +27,13 @@ type WebSocketOptions struct {
 	PingInterval time.Duration
 	// PongTimeout must exceed PingInterval (default 30s).
 	PongTimeout time.Duration
+	// IncomingQueueSize is the number of complete unread messages (default 1).
+	IncomingQueueSize int
+	// OutgoingQueueSize bounds queued writes. Zero uses direct writer handoff.
+	OutgoingQueueSize int
+	// MaxQueuedBytes caps combined queued payload bytes, not in-flight I/O.
+	// Zero uses 32 MiB or the configured message limit, whichever is larger.
+	MaxQueuedBytes int
 }
 
 // WebSocket is a live session. Use one reader. Writes are serialized and
@@ -36,6 +43,7 @@ type WebSocket struct {
 	ctx              context.Context
 	cancel           context.CancelCauseFunc
 	done             chan struct{}
+	queue            socketQueue
 	incoming         chan socketMessage
 	outgoing         chan socketMessage
 	options          WebSocketOptions
@@ -71,6 +79,18 @@ func DialWebSocket[T any](ctx context.Context, c TypedClient[T], path string, op
 	opts.PongTimeout = positiveOr(opts.PongTimeout, 30*time.Second)
 	if opts.PingInterval >= opts.PongTimeout {
 		return nil, errors.New("goyla: ping interval must be shorter than pong timeout")
+	}
+
+	invalidIn := opts.IncomingQueueSize < 0 || opts.IncomingQueueSize > maxSocketQueueSize
+	invalidOut := opts.OutgoingQueueSize < 0 || opts.OutgoingQueueSize > maxSocketQueueSize
+	if invalidIn || invalidOut || opts.MaxQueuedBytes < 0 {
+		return nil, errors.New("goyla: invalid WebSocket queue limits")
+	}
+	if opts.IncomingQueueSize == 0 {
+		opts.IncomingQueueSize = 1
+	}
+	if opts.MaxQueuedBytes == 0 {
+		opts.MaxQueuedBytes = max(32<<20, base.formats.responseLimit())
 	}
 
 	client := base.copy()
@@ -113,12 +133,16 @@ func DialWebSocket[T any](ctx context.Context, c TypedClient[T], path string, op
 		ctx:          life,
 		cancel:       cancel,
 		done:         make(chan struct{}),
-		incoming:     make(chan socketMessage, 1),
-		outgoing:     make(chan socketMessage),
+		incoming:     make(chan socketMessage, opts.IncomingQueueSize),
 		options:      opts,
 		writeTimeout: client.client.WriteTimeout,
-		limit:        client.formats.responseLimit(),
+		limit:        min(client.formats.responseLimit(), opts.MaxQueuedBytes),
 		lineLimit:    client.formats.lineLimit(),
+	}
+	if opts.OutgoingQueueSize == 0 {
+		s.outgoing = make(chan socketMessage)
+	} else {
+		s.queue.ready = make(chan struct{}, 1)
 	}
 	dial := func() (*websocket.Conn, error) {
 		return client.dialSocket(life, endpoint.String(), opts.HandshakeTimeout)
@@ -134,6 +158,7 @@ func DialWebSocket[T any](ctx context.Context, c TypedClient[T], path string, op
 		defer close(s.incoming)
 		defer stop()
 		cancel(s.run(conn, dial))
+		s.finishWrites()
 	}()
 	return s, nil
 }
@@ -306,6 +331,7 @@ func (s *WebSocket) serve(conn *websocket.Conn) error {
 	ticker := time.NewTicker(s.options.PingInterval)
 	defer ticker.Stop()
 	for {
+		var msg socketMessage
 		select {
 		case <-s.ctx.Done():
 			cause := context.Cause(s.ctx)
@@ -322,19 +348,27 @@ func (s *WebSocket) serve(conn *websocket.Conn) error {
 			if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(s.writeTimeout)); err != nil {
 				return err
 			}
-		case msg := <-s.outgoing:
-			if cause := context.Cause(s.ctx); cause != nil {
-				msg.result <- cause
+			continue
+		case msg = <-s.outgoing:
+			// Direct handoff; the caller now waits for the write result.
+		case <-s.queue.ready:
+			var ok bool
+			msg, ok = s.takeWrite()
+			if !ok {
 				continue
 			}
-			err := conn.SetWriteDeadline(time.Now().Add(s.writeTimeout))
-			if err == nil {
-				err = conn.WriteMessage(msg.kind, msg.data)
-			}
-			msg.result <- err
-			if err != nil {
-				return err
-			}
+		}
+		if cause := context.Cause(s.ctx); cause != nil {
+			msg.result <- cause
+			continue
+		}
+		err := conn.SetWriteDeadline(time.Now().Add(s.writeTimeout))
+		if err == nil {
+			err = conn.WriteMessage(msg.kind, msg.data)
+		}
+		msg.result <- err
+		if err != nil {
+			return err
 		}
 	}
 }
@@ -349,12 +383,8 @@ func (s *WebSocket) readLoop(conn *websocket.Conn, quit <-chan struct{}) error {
 		if kind == websocket.TextMessage && !utf8.Valid(data) {
 			return errors.New("goyla: invalid WebSocket UTF-8")
 		}
-		select {
-		case s.incoming <- socketMessage{kind: kind, data: data}:
-		case <-quit:
-			return net.ErrClosed
-		case <-time.After(s.options.PongTimeout):
-			return errors.New("goyla: WebSocket reader stalled")
+		if err := s.deliver(socketMessage{kind: kind, data: data}, quit); err != nil {
+			return err
 		}
 	}
 }
