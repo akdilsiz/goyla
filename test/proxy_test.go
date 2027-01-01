@@ -57,6 +57,7 @@ func TestProxyValidation(t *testing.T) {
 	for _, opts := range []goyla.ProxyOptions{
 		{}, {URL: u, FromEnvironment: true}, {URL: u, ConnectTimeout: -1}, {URL: u, DialTimeout: -1},
 		{URL: u, TLSConfig: &tls.Config{}}, {URL: &url.URL{Scheme: "https", Host: "localhost"}, TLSConfig: &tls.Config{InsecureSkipVerify: true}},
+		{URL: &url.URL{Scheme: "https", Host: "localhost"}, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS12}},
 		{URL: u, NoProxy: []string{"localhost:0"}}, {URL: u, NoProxy: []string{"127.0.0.1/99"}},
 		{URL: &url.URL{Scheme: "http", Host: "localhost", User: url.User("bad:name")}},
 		{URL: &url.URL{Scheme: "socks5", Host: "localhost", User: url.User("missing-password")}},
@@ -113,6 +114,38 @@ func TestProxySetupCancellation(t *testing.T) {
 			assert.Equal(t, int32(1), calls.Load())
 		})
 	}
+}
+
+// TestProxyStreamRefusal ensures a rejected CONNECT never yields a record
+// or retries the stream directly against the target.
+func TestProxyStreamRefusal(t *testing.T) {
+	var hits, attempts atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(target.Close)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		assert.Equal(t, http.MethodConnect, r.Method)
+		assert.Equal(t, target.Listener.Addr().String(), r.Host)
+		w.WriteHeader(http.StatusProxyAuthRequired)
+	}))
+	t.Cleanup(proxy.Close)
+	u, err := url.Parse(proxy.URL)
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	base, err := goyla.NewClient(ctx, testLogger{}, false, target.URL)
+	require.NoError(t, err)
+	err = goyla.StreamJSONL(ctx, base.WithProxy(u), "/events", func(int) error {
+		t.Error("rejected proxy delivered a record")
+		return nil
+	})
+	require.ErrorContains(t, err, "407")
+	assert.Positive(t, attempts.Load())
+	assert.Zero(t, hits.Load())
+	assert.NoError(t, ctx.Err())
 }
 
 // TestProxyCredentials checks Basic credentials on CONNECT and redaction on 407.
@@ -314,8 +347,11 @@ func TestProxyIPv6(t *testing.T) {
 	t.Cleanup(proxy.Close)
 	u, err := url.Parse(proxy.URL)
 	require.NoError(t, err)
-	c, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, "http://127.0.0.1:1", goyla.Options{Proxy: &goyla.ProxyOptions{URL: u, DualStack: true}})
-	require.NoError(t, err)
-	_, _, err = c.Get("/")
-	assert.ErrorContains(t, err, "407")
+	for _, dual := range []bool{false, true} {
+		opts := goyla.ProxyOptions{URL: u, DualStack: dual}
+		c, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, "http://127.0.0.1:1", goyla.Options{Proxy: &opts})
+		require.NoError(t, err)
+		_, _, err = c.Get("/")
+		assert.ErrorContains(t, err, "407", "DualStack=%t", dual)
+	}
 }
