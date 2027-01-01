@@ -3,6 +3,7 @@ module github.com/akdilsiz/goyla
 go 1.27.1
 
 require (
+	github.com/fasthttp/websocket v1.5.12
 	github.com/valyala/fasthttp v1.85.0
 	github.com/vmihailenco/msgpack/v5 v5.4.1
 	golang.org/x/net v0.65.0
@@ -12,6 +13,7 @@ require (
 require (
 	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/molecule-man/go-brrr v1.3.2-0.20261101111244-7f3bd1ff320b // indirect
+	github.com/savsgio/gotils v0.0.0-20240704082632-aef3928b8a38 // indirect
 	github.com/stretchr/testify v1.12.1 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
 	github.com/vmihailenco/tagparser/v2 v2.0.0 // indirect

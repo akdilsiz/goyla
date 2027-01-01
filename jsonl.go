@@ -20,28 +20,37 @@ func (f formats) lineLimit() int {
 	return DefaultMaxJSONLLineBytes
 }
 
-// encodeJSONL writes each element as a separate JSON value followed by LF.
-func encodeJSONL(body any, maxLine int, cs charset) ([]byte, error) {
+// encodeJSONL writes one LF-delimited value per row. A positive maxTotal
+// stops a WebSocket batch early; HTTP requests retain their existing limits.
+func encodeJSONL(buf *bytes.Buffer, body any, maxLine, maxTotal int, cs charset) error {
 	rows := reflect.ValueOf(body)
 	if rows.Kind() != reflect.Slice && rows.Kind() != reflect.Array {
-		return nil, errors.New("http_client: JSONL request requires a slice or array")
+		return errors.New("http_client: JSONL request requires a slice or array")
 	}
-	var buf bytes.Buffer
+	enc := json.NewEncoder(buf)
 	for i := 0; i < rows.Len(); i++ {
-		line, err := json.Marshal(rows.Index(i).Interface())
-		if err == nil {
-			line, err = cs.encode(line, FormatJSONL)
+		start := buf.Len()
+		if err := enc.Encode(rows.Index(i).Interface()); err != nil {
+			return fmt.Errorf("http_client: JSONL line %d: %w", i+1, err)
 		}
-		if err != nil {
-			return nil, fmt.Errorf("http_client: JSONL line %d: %w", i+1, err)
+		if cs.name != "" && cs.name != "utf-8" {
+			// Transcode only the record. The trailing LF is always a wire byte.
+			line, err := cs.encode(buf.Bytes()[start:buf.Len()-1], FormatJSONL)
+			if err != nil {
+				return fmt.Errorf("http_client: JSONL line %d: %w", i+1, err)
+			}
+			buf.Truncate(start)
+			buf.Write(line)
+			buf.WriteByte('\n')
 		}
-		if len(line) > maxLine {
-			return nil, fmt.Errorf("http_client: JSONL line %d exceeds %d bytes", i+1, maxLine)
+		if buf.Len()-start-1 > maxLine {
+			return fmt.Errorf("http_client: JSONL line %d exceeds %d bytes", i+1, maxLine)
 		}
-		buf.Write(line)
-		buf.WriteByte('\n')
+		if maxTotal > 0 && buf.Len() > maxTotal {
+			return fasthttp.ErrBodyTooLarge
+		}
 	}
-	return buf.Bytes(), nil
+	return nil
 }
 
 // decodeJSONL appends fresh elements to a slice validated by validateFormats.
