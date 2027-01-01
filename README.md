@@ -16,15 +16,16 @@ Decode just the `data` field of a JSON response or model the entire response
 with Go generics. Send and receive XML, JSON Lines and binary data, or stream
 JSON Lines one record at a time.
 
-The [v0.6.0 preview](#v060-preview) adds WebSocket sessions and HTTP `QUERY`.
-Neither API is available in v0.5.0.
+Goyla v0.6.0 introduced [WebSocket sessions](#websocket-sessions) and
+[HTTP QUERY](#http-query). In v0.7.0, you can configure
+[WebSocket queue limits](docs/websocket.md#queue-limits) for both directions.
 
 ## Install
 
 Requires **Go 1.27.1 or later**. Run this from your Go module directory:
 
 ```sh
-go get github.com/akdilsiz/goyla@v0.5.0
+go get github.com/akdilsiz/goyla@v0.7.0
 ```
 
 ## Make a request
@@ -92,9 +93,7 @@ concurrent request. Copies share the connection pool but have independent
 headers. For a bare object, an array or a different response envelope, use
 `NewClientWithResponse[T]` to decode the entire body into `T`.
 
-## v0.6.0 preview
-
-### WebSocket sessions
+## WebSocket sessions
 
 Use `goyla.DialWebSocket(ctx, client, "/events", opts)` with a client created
 by Goyla. An HTTPS base URL opens WSS; HTTP opens WS. The session uses the
@@ -130,7 +129,7 @@ not the initial dial. Pending writes can proceed after recovery. Goyla does
 not replay writes that have started or restore subscriptions. See
 [reconnection and delivery](docs/websocket.md#reconnection-and-delivery).
 
-### HTTP QUERY
+## HTTP QUERY
 
 Use `client.Query(path, body)` for a read-only request with a body when the
 server supports `QUERY`. Set a valid `Content-Type` for the query language.
@@ -152,8 +151,8 @@ Use named fields in `Options` literals.
 | Task | Guide |
 | --- | --- |
 | Send JSON or bytes, add headers, interpret errors and empty bodies | [Requests and responses](docs/requests.md) |
-| Send a read-only query with a body (v0.6.0 preview) | [HTTP QUERY](docs/requests.md#send-an-http-query) |
-| Exchange messages and handle disconnects (v0.6.0 preview) | [WebSockets](docs/websocket.md) |
+| Send a read-only query with a body | [HTTP QUERY](docs/requests.md#send-an-http-query) |
+| Exchange messages, configure queues and handle disconnects | [WebSockets](docs/websocket.md) |
 | Set deadlines, tune the pool, use a proxy or pin a certificate | [Transport and TLS](docs/transport.md) |
 | Choose a format or charset, limit response size or stream records | [Formats and streaming](docs/formats.md) |
 

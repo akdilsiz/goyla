@@ -27,7 +27,7 @@ var _ Client = (*client[Response])(nil)
 //
 // If the logger also implements WithIN(name, version string) L, where L is
 // the logger type passed to the constructor, the client uses the logger
-// returned by WithIN with the name "go-http-client" and [Version].
+// returned by WithIN with the service name "goyla" and [Version].
 type Logger interface {
 	// Info reports successful HTTP responses.
 	Info(service, method string, args ...any)
@@ -229,7 +229,7 @@ func (r *client[T]) certificateSetupFailed(method string, insecureSkipVerify boo
 		r.client.TLSConfig = r.tlsConfig(r.client.TLSConfig.RootCAs)
 	}
 
-	r.lgr.Error("http_client", method, "certificate setup failed")
+	r.lgr.Error(clientName, method, "certificate setup failed")
 }
 
 // WithCertificateFile reads a DER certificate and configures standard TLS verification.
@@ -427,7 +427,7 @@ func (r *client[T]) requestWithBody(method, operation, path string, body any) (*
 	}
 
 	if err = r.do(req, resp); err != nil {
-		r.lgr.Error("http_client", operation, "request failed")
+		r.lgr.Error(clientName, operation, "request failed")
 		return nil, -1, err
 	}
 
@@ -481,7 +481,7 @@ func (r *client[T]) requestWithoutBody(method, operation, path string) (*T, int,
 	}
 
 	if err := r.do(req, resp); err != nil {
-		r.lgr.Error("http_client", operation, "request failed")
+		r.lgr.Error(clientName, operation, "request failed")
 		return nil, -1, err
 	}
 
@@ -505,22 +505,22 @@ func (r *client[T]) response(method string, target any, resp *fasthttp.Response)
 
 	body, err := r.formats.readBody(resp)
 	if err != nil {
-		r.lgr.Error("http_client", "response", "response read failed", method, resp.StatusCode())
+		r.lgr.Error(clientName, "response", "response read failed", method, resp.StatusCode())
 		return nil, err
 	}
 	if standard && len(body) > 0 && resp.StatusCode() == fasthttp.StatusUnauthorized {
 		envelope.Message = new("unauthorized")
-		r.lgr.Error("http_client", "response", "unauthorized", method, resp.StatusCode())
+		r.lgr.Error(clientName, "response", "unauthorized", method, resp.StatusCode())
 	} else if len(body) > 0 {
 		if err := r.decode(body, resp.Header.ContentType(), &result); err != nil {
 			// Decoder errors can include arbitrary excerpts of the response.
-			r.lgr.Error("http_client", "response", "response decode failed", method, resp.StatusCode())
+			r.lgr.Error(clientName, "response", "response decode failed", method, resp.StatusCode())
 			return nil, err
 		}
 	}
 
 	if resp.StatusCode() >= fasthttp.StatusOK && resp.StatusCode() < fasthttp.StatusMultipleChoices {
-		r.lgr.Info("http_client", "response", "response", method, resp.StatusCode())
+		r.lgr.Info(clientName, "response", "response", method, resp.StatusCode())
 	}
 
 	return &result, nil

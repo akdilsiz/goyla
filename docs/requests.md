@@ -208,9 +208,10 @@ failure returns `nil, -1, err`.
 - For request-specific headers, use a copy, for example
   `client.Copy().AddRequestHeader("X-Request-ID", requestID)`. Send credentials
   only over HTTPS and never set them on a shared base client.
-- `WithCustomName("catalog")` sets `Client` to `go-http-client/catalog/<version>`,
-  where `<version>` is `goyla.Version`. `User-Agent` also includes the operating
-  system and architecture.
+- `Client` defaults to `goyla/<version>`, where `<version>` is `goyla.Version`.
+  `WithCustomName("catalog")` changes it to `goyla/catalog/<version>`.
+  `User-Agent` appends the operating system and architecture, for example
+  `goyla/catalog/0.7.0 (linux;amd64)`.
 
 ## Binary requests and MessagePack
 

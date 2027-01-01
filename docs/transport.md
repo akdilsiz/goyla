@@ -160,9 +160,11 @@ certificate rotation: one fingerprint is active at a time.
 ## Logger and verbose output
 
 Pass a non-nil logger implementing `Info`, `Warn` and `Error`, each with the
-signature `(service, method string, args ...any)`. The optional `WithIN` method
-is used when its return type matches the constructor's logger type. Use a
-logger safe for concurrent calls if you share the client.
+signature `(service, method string, args ...any)`. The service name is `goyla`,
+including when you use `WithCustomName`. If the optional `WithIN` method
+returns the same logger type passed to the constructor, Goyla uses the logger
+returned by `WithIN("goyla", goyla.Version)`. Use a logger safe for concurrent
+calls if you share the client.
 
 Verbose mode sends the method, status and buffered byte count to `Logger.Info`.
 It does not print response bodies to standard error or read bounded or streamed
