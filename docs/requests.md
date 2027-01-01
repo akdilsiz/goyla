@@ -47,7 +47,7 @@ type User struct {
 }
 
 // createUser sends a name and decodes the data field of a 201 response.
-func createUser(client httpclient.Client, name string) (User, error) {
+func createUser(client goyla.Client, name string) (User, error) {
 	body, err := json.Marshal(map[string]string{"name": name})
 	if err != nil {
 		return User{}, err
@@ -92,8 +92,8 @@ type UserResponse struct {
 
 // fetchUser reads a custom envelope without going through Response.Data.
 func fetchUser(ctx context.Context, baseURL string) (*UserResponse, int, error) {
-	client, err := httpclient.NewClientWithResponse[UserResponse](
-		ctx, quietLogger{}, false, baseURL, httpclient.Options{},
+	client, err := goyla.NewClientWithResponse[UserResponse](
+		ctx, quietLogger{}, false, baseURL, goyla.Options{},
 	)
 	if err != nil {
 		return nil, -1, err
@@ -177,7 +177,7 @@ failure returns `nil, -1, err`.
 - `Auth(token, secret)` sets `x-api-token` and `x-api-secret`, not a Bearer
   header. `OTC(session)` sets `x-otc-session`. Use HTTPS and attach credentials
   to a request copy, not a base shared across users.
-- `WithCustomName("catalog")` sets `Client` to `go-http-client/catalog/0.4.1`.
+- `WithCustomName("catalog")` sets `Client` to `go-http-client/catalog/0.5.0`.
   `User-Agent` also includes the operating system and architecture.
 
 ## Binary requests and MessagePack

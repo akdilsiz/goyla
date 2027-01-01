@@ -1,23 +1,27 @@
-# go-http-client
+# Goyla
 
 [Requests and responses](docs/requests.md) ·
 [Formats and streaming](docs/formats.md) ·
 [Transport and TLS](docs/transport.md) ·
-[Go reference](https://pkg.go.dev/github.com/akdilsiz/go-http-client)
+[Go reference](https://pkg.go.dev/github.com/akdilsiz/goyla)
 
-A Go HTTP client built on [fasthttp](https://github.com/valyala/fasthttp).
+Goyla is an HTTP client for Go built on
+[fasthttp](https://github.com/valyala/fasthttp).
 Decode the `data` field of a JSON response or model the entire response with
 Go generics. You can also send and receive XML, JSON Lines and binary data,
 or process JSON Lines one record at a time.
 
 ## Install
 
+Use the command below once v0.5.0 is published. For v0.4.1 or earlier, see
+[Upgrading to Goyla](#upgrading-to-goyla) before changing your imports.
+
 Requires **Go 1.27.1 or later**. Set `APP_DIR` to the directory containing your
 application's `go.mod`.
 
 ```sh
 cd "${APP_DIR:?Set APP_DIR to your Go module directory}" &&
-  test -f go.mod && go get github.com/akdilsiz/go-http-client@v0.4.0
+  test -f go.mod && go get github.com/akdilsiz/goyla@v0.5.0
 ```
 
 ## Make a request
@@ -36,7 +40,7 @@ import (
 	"net/http/httptest"
 	"time"
 
-	httpclient "github.com/akdilsiz/go-http-client"
+	"github.com/akdilsiz/goyla"
 )
 
 // quietLogger discards events without printing URLs or response bodies.
@@ -59,7 +63,7 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	client, err := httpclient.NewClient(ctx, quietLogger{}, false, server.URL)
+	client, err := goyla.NewClient(ctx, quietLogger{}, false, server.URL)
 	if err != nil {
 		panic(err)
 	}
@@ -85,7 +89,31 @@ concurrent request. Copies share the connection pool but have independent
 headers. For a bare object, an array or a different response envelope, use
 `NewClientWithResponse[T]` to decode the entire body into `T`.
 
-## What's new in v0.4.0
+## Upgrading to Goyla
+
+Starting with v0.5.0, the module path is `github.com/akdilsiz/goyla` and the
+package name is `goyla`. Applications staying on v0.4.1 can keep their
+existing dependency and imports.
+
+1. Replace `github.com/akdilsiz/go-http-client` with
+   `github.com/akdilsiz/goyla` in your imports. Use `goyla.NewClient` instead
+   of `http_client.NewClient`, or keep the old selector with an import alias:
+
+   ```go
+   import http_client "github.com/akdilsiz/goyla"
+   ```
+
+2. Update all packages that exchange Goyla types together. An alias changes
+   the local name, not type identity: `Response` and `Options` from the old
+   module are distinct from those in the new module.
+3. Use the [install command](#install) for the new module, tidy your
+   application's dependencies and run its tests. Check any local `replace`
+   directives that still refer to the old module.
+
+The `Client` and `User-Agent` headers and the `WithIN` logger scope keep the
+`go-http-client` name for compatibility. The version changes to `0.5.0`.
+
+## Health checks and proxies
 
 - `client.Ping(nil)` sends HTTP HEAD to the base URL, including its path.
   `client.Ping("/health")` appends `/health`. Check the returned status and
@@ -93,8 +121,9 @@ headers. For a bare object, an array or a different response envelope, use
 - Configure an HTTP, HTTPS, SOCKS5 or SOCKS5H proxy with `Options.Proxy` or
   `WithProxyOptions`. Environment-based proxy selection is opt-in.
 
-If you implement `TypedClient[T]` yourself, add `Ping(path any) (*T, int, error)`
-to your implementation and mocks. Use named fields in `Options` literals.
+If you are upgrading from before v0.4.0, add `Ping(path any) (*T, int, error)`
+to custom `TypedClient[T]` implementations and mocks. Use named fields in
+`Options` literals.
 
 ## Guides
 
@@ -104,13 +133,12 @@ to your implementation and mocks. Use named fields in `Options` literals.
 | Set deadlines, tune the pool, use a proxy or pin a certificate | [Transport and TLS](docs/transport.md) |
 | Choose a format or charset, limit response size or stream records | [Formats and streaming](docs/formats.md) |
 
-## Logging in v0.4.0
+## Logging
 
-Pass `false` as the third constructor argument to disable verbose output.
-For legacy buffered responses, verbose mode can write up to 4,096 bytes to
-standard error, bypassing your logger. Even with verbose mode off, logger
-events can contain full URLs and returned errors can include server data.
-Redact sensitive values before logging. The example discards logger events.
+Verbose mode reports the method, status and buffered response size through
+`Logger.Info`. It does not print response bodies to standard error. Filter
+returned errors before logging them: they can contain sensitive details.
+See [transport diagnostics](docs/transport.md#logger-and-verbose-output).
 
 ## License
 

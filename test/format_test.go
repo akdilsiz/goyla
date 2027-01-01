@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/akdilsiz/go-http-client"
+	"github.com/akdilsiz/goyla"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -64,20 +64,20 @@ func TestIndependentFormats(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	base, err := http_client.NewClientWithResponse[book](t.Context(), testLogger{}, false, srv.URL, http_client.Options{
-		RequestFormat: http_client.FormatJSON, ResponseFormat: http_client.FormatXML,
+	base, err := goyla.NewClientWithResponse[book](t.Context(), testLogger{}, false, srv.URL, goyla.Options{
+		RequestFormat: goyla.FormatJSON, ResponseFormat: goyla.FormatXML,
 	})
 	require.NoError(t, err)
 	input := book{ID: 5, Title: "Alphan"}
 	want := book{XMLName: xml.Name{Local: "book"}, ID: 5, Title: "Alphan"}
-	both, err := http_client.WithFormat(base, http_client.FormatXML)
+	both, err := goyla.WithFormat(base, goyla.FormatXML)
 	require.NoError(t, err)
 	got, status, err := both.Copy().Put("/both", input)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, status)
 	assert.Equal(t, &want, got)
 
-	asJSON, err := http_client.WithResponseFormat(both, http_client.FormatJSON)
+	asJSON, err := goyla.WithResponseFormat(both, goyla.FormatJSON)
 	require.NoError(t, err)
 	got, _, err = asJSON.Patch("/json", input)
 	require.NoError(t, err)
@@ -86,7 +86,7 @@ func TestIndependentFormats(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, &want, got)
 
-	reset, err := http_client.WithFormat(base, http_client.FormatDefault)
+	reset, err := goyla.WithFormat(base, goyla.FormatDefault)
 	require.NoError(t, err)
 	got, _, err = reset.Get("/default")
 	require.NoError(t, err)
@@ -97,19 +97,19 @@ func TestIndependentFormats(t *testing.T) {
 
 // TestFormatValidation rejects invalid selections before making an HTTP request.
 func TestFormatValidation(t *testing.T) {
-	for _, opts := range []http_client.Options{
+	for _, opts := range []goyla.Options{
 		{RequestFormat: 255}, {ResponseFormat: 255}, {MaxResponseBytes: -1}, {MaxJSONLLineBytes: -1},
-		{ResponseFormat: http_client.FormatXML}, {ResponseFormat: http_client.FormatBinary}, {ResponseFormat: http_client.FormatJSONL},
+		{ResponseFormat: goyla.FormatXML}, {ResponseFormat: goyla.FormatBinary}, {ResponseFormat: goyla.FormatJSONL},
 	} {
-		c, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, "http://127.0.0.1", opts)
+		c, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, "http://127.0.0.1", opts)
 		assert.Error(t, err)
 		assert.Nil(t, c)
 	}
-	_, err := http_client.WithFormat[book](nil, http_client.FormatXML)
+	_, err := goyla.WithFormat[book](nil, goyla.FormatXML)
 	assert.Error(t, err)
-	base, err := http_client.NewClient(t.Context(), testLogger{}, false, "http://127.0.0.1")
+	base, err := goyla.NewClient(t.Context(), testLogger{}, false, "http://127.0.0.1")
 	require.NoError(t, err)
-	_, err = http_client.WithResponseFormat(base, http_client.FormatXML)
+	_, err = goyla.WithResponseFormat(base, goyla.FormatXML)
 	assert.Error(t, err)
 }
 
@@ -128,7 +128,7 @@ func TestXMLFailures(t *testing.T) {
 				_, _ = io.WriteString(w, tc.body)
 			}))
 			t.Cleanup(srv.Close)
-			c, err := http_client.NewClientWithResponse[book](t.Context(), testLogger{}, false, srv.URL, http_client.Options{ResponseFormat: http_client.FormatXML})
+			c, err := goyla.NewClientWithResponse[book](t.Context(), testLogger{}, false, srv.URL, goyla.Options{ResponseFormat: goyla.FormatXML})
 			require.NoError(t, err)
 			got, status, err := c.Get("/")
 			assert.Error(t, err)
@@ -152,8 +152,8 @@ func TestBinaryAndResponseLimits(t *testing.T) {
 		_, _ = w.Write(payload)
 	}))
 	t.Cleanup(srv.Close)
-	c, err := http_client.NewClientWithResponse[[]byte](t.Context(), testLogger{}, false, srv.URL, http_client.Options{
-		RequestFormat: http_client.FormatBinary, ResponseFormat: http_client.FormatBinary, MaxResponseBytes: 3,
+	c, err := goyla.NewClientWithResponse[[]byte](t.Context(), testLogger{}, false, srv.URL, goyla.Options{
+		RequestFormat: goyla.FormatBinary, ResponseFormat: goyla.FormatBinary, MaxResponseBytes: 3,
 	})
 	require.NoError(t, err)
 	first, _, err := c.Post("/", []byte{0, 255, 2})
@@ -197,13 +197,13 @@ func TestBufferedJSONL(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	base, err := http_client.NewClientWithResponse[[]user](t.Context(), testLogger{}, false, srv.URL, http_client.Options{ResponseFormat: http_client.FormatJSONL, MaxJSONLLineBytes: 64})
+	base, err := goyla.NewClientWithResponse[[]user](t.Context(), testLogger{}, false, srv.URL, goyla.Options{ResponseFormat: goyla.FormatJSONL, MaxJSONLLineBytes: 64})
 	require.NoError(t, err)
 	want := []user{{ID: 1, Name: "Alphan"}, {ID: 2, Name: "Bilge"}}
 	got, _, err := base.Get("/")
 	require.NoError(t, err)
 	assert.Equal(t, &want, got)
-	c, err := http_client.WithRequestFormat(base, http_client.FormatJSONL)
+	c, err := goyla.WithRequestFormat(base, goyla.FormatJSONL)
 	require.NoError(t, err)
 	got, _, err = c.Post("/echo", want)
 	require.NoError(t, err)
@@ -238,10 +238,10 @@ func TestFormatHeaderIsolation(t *testing.T) {
 		_, _ = io.WriteString(w, `{"success":true}`)
 	}))
 	t.Cleanup(srv.Close)
-	base, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, http_client.Options{ResponseFormat: http_client.FormatJSON})
+	base, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, goyla.Options{ResponseFormat: goyla.FormatJSON})
 	require.NoError(t, err)
 	base.AddRequestHeader(acceptHeader, "application/example+json")
-	c, err := http_client.WithRequestFormat(base, http_client.FormatXML)
+	c, err := goyla.WithRequestFormat(base, goyla.FormatXML)
 	require.NoError(t, err)
 	resp, _, err := c.Post("/", book{ID: 9})
 	require.NoError(t, err)
@@ -270,11 +270,11 @@ func TestDecodeLogPrivacy(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	logger := &captureLogger{}
-	c, err := http_client.NewClient(t.Context(), logger, false, srv.URL)
+	c, err := goyla.NewClient(t.Context(), logger, false, srv.URL)
 	require.NoError(t, err)
 	_, _, err = c.Get("/json")
 	require.Error(t, err)
-	x, err := http_client.NewClientWithResponse[book](t.Context(), logger, false, srv.URL, http_client.Options{ResponseFormat: http_client.FormatXML})
+	x, err := goyla.NewClientWithResponse[book](t.Context(), logger, false, srv.URL, goyla.Options{ResponseFormat: goyla.FormatXML})
 	require.NoError(t, err)
 	_, _, err = x.Get("/xml")
 	require.Error(t, err)
@@ -294,7 +294,7 @@ func TestRawJSONL(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(srv.Close)
-	c, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, http_client.Options{RequestFormat: http_client.FormatJSONL, MaxJSONLLineBytes: 1})
+	c, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, goyla.Options{RequestFormat: goyla.FormatJSONL, MaxJSONLLineBytes: 1})
 	require.NoError(t, err)
 	_, status, err := c.Post("/", []byte(data))
 	require.NoError(t, err)

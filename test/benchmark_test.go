@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/akdilsiz/go-http-client"
+	"github.com/akdilsiz/goyla"
 )
 
 // BenchmarkClient measures a header copy without I/O and requests to one local server.
@@ -24,7 +24,7 @@ func BenchmarkClient(b *testing.B) {
 	}))
 	b.Cleanup(server.Close)
 
-	base, err := http_client.NewClient(b.Context(), testLogger{}, false, server.URL)
+	base, err := goyla.NewClient(b.Context(), testLogger{}, false, server.URL)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func BenchmarkClient(b *testing.B) {
 			Success bool `json:"success"`
 			Data    user `json:"data"`
 		}
-		client, err := http_client.NewClientWithResponse[envelope](b.Context(), testLogger{}, false, server.URL, http_client.Options{})
+		client, err := goyla.NewClientWithResponse[envelope](b.Context(), testLogger{}, false, server.URL, goyla.Options{})
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -84,8 +84,8 @@ func BenchmarkJSONL(b *testing.B) {
 				_, _ = io.WriteString(w, payload)
 			}))
 			b.Cleanup(server.Close)
-			client, err := http_client.NewClientWithResponse[[]user](b.Context(), testLogger{}, false, server.URL,
-				http_client.Options{ResponseFormat: http_client.FormatJSONL})
+			client, err := goyla.NewClientWithResponse[[]user](b.Context(), testLogger{}, false, server.URL,
+				goyla.Options{ResponseFormat: goyla.FormatJSONL})
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -105,7 +105,7 @@ func BenchmarkJSONL(b *testing.B) {
 				b.SetBytes(int64(len(payload)))
 				for b.Loop() {
 					seen := 0
-					err := http_client.StreamJSONL(b.Context(), client, "/users", func(user) error {
+					err := goyla.StreamJSONL(b.Context(), client, "/users", func(user) error {
 						seen++
 						return nil
 					})

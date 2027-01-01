@@ -16,8 +16,8 @@ jobs:
             set -euo pipefail
             go version
             git rev-parse --show-object-format
-            grep -Fxq 'module github.com/akdilsiz/go-http-client' go.mod
-            grep -Fxq 'module github.com/akdilsiz/go-http-client/test' test/go.mod
+            grep -Fxq 'module github.com/akdilsiz/goyla' go.mod
+            grep -Fxq 'module github.com/akdilsiz/goyla/test' test/go.mod
             unformatted=$(gofmt -l .)
             if [ -n "$unformatted" ]; then
               printf 'Run gofmt on:\n%s\n' "$unformatted"

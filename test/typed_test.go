@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/akdilsiz/go-http-client"
+	"github.com/akdilsiz/goyla"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -46,8 +46,8 @@ func TestTypedMethods(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 
-			stats := &http_client.ConnStats{}
-			base, err := http_client.NewClientWithResponse[userResponse](t.Context(), testLogger{}, false, srv.URL, http_client.Options{Stats: stats})
+			stats := &goyla.ConnStats{}
+			base, err := goyla.NewClientWithResponse[userResponse](t.Context(), testLogger{}, false, srv.URL, goyla.Options{Stats: stats})
 			require.NoError(t, err)
 			c := base.Copy().JSON().AddRequestHeader(traceHeader, "typed")
 			var result *userResponse
@@ -79,7 +79,7 @@ func TestDefaultResponseTarget(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	base, err := http_client.NewClient(t.Context(), testLogger{}, false, srv.URL)
+	base, err := goyla.NewClient(t.Context(), testLogger{}, false, srv.URL)
 	require.NoError(t, err)
 	var target user
 	c := base.Copy().WithCustomResponse(&target)
@@ -107,7 +107,7 @@ func TestTypedStatus(t *testing.T) {
 	t.Cleanup(srv.Close)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	c, err := http_client.NewClientWithResponse[userResponse](ctx, testLogger{}, false, srv.URL, http_client.Options{})
+	c, err := goyla.NewClientWithResponse[userResponse](ctx, testLogger{}, false, srv.URL, goyla.Options{})
 	require.NoError(t, err)
 
 	denied, status, err := c.Get("/denied")
@@ -150,7 +150,7 @@ func TestTypedArray(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 
-			c, err := http_client.NewClientWithResponse[[]user](t.Context(), testLogger{}, false, srv.URL, http_client.Options{})
+			c, err := goyla.NewClientWithResponse[[]user](t.Context(), testLogger{}, false, srv.URL, goyla.Options{})
 			require.NoError(t, err)
 			got, status, err := c.Get("/users")
 			require.NoError(t, err)
@@ -173,7 +173,7 @@ func TestTypedParallelCopies(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	base, err := http_client.NewClientWithResponse[user](t.Context(), testLogger{}, false, srv.URL, http_client.Options{})
+	base, err := goyla.NewClientWithResponse[user](t.Context(), testLogger{}, false, srv.URL, goyla.Options{})
 	require.NoError(t, err)
 	for id := 1; id <= 8; id++ {
 		name := strconv.Itoa(id)
@@ -196,7 +196,7 @@ func TestTypedErrors(t *testing.T) {
 	t.Cleanup(srv.Close)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	c, err := http_client.NewClientWithResponse[user](ctx, testLogger{}, false, srv.URL, http_client.Options{})
+	c, err := goyla.NewClientWithResponse[user](ctx, testLogger{}, false, srv.URL, goyla.Options{})
 	require.NoError(t, err)
 
 	for _, tc := range []struct {

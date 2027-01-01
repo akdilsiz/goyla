@@ -16,7 +16,7 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/akdilsiz/go-http-client"
+	"github.com/akdilsiz/goyla"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -54,7 +54,7 @@ func TestRequestHeaders(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	base, err := http_client.NewClient(ctx, testLogger{}, false, srv.URL)
+	base, err := goyla.NewClient(ctx, testLogger{}, false, srv.URL)
 	require.NoError(t, err)
 	base.JSON(map[string]string{modeHeader: "base"})
 	c := base.Copy().Binary(map[string]string{modeHeader: "copy"}).RemoveRequestHeader(modeHeader)
@@ -75,10 +75,10 @@ func TestInvalidResponseTarget(t *testing.T) {
 		_, _ = io.WriteString(w, `{"data":{"name":"Bilge"}}`)
 	}))
 	t.Cleanup(srv.Close)
-	base, err := http_client.NewClient(t.Context(), testLogger{}, false, srv.URL)
+	base, err := goyla.NewClient(t.Context(), testLogger{}, false, srv.URL)
 	require.NoError(t, err)
 	var target user
-	for _, c := range []http_client.Client{
+	for _, c := range []goyla.Client{
 		base.WithCustomResponse(&target),
 		base.Copy().WithCustomResponse(&target).WithCustomResponse(user{}),
 	} {
@@ -92,7 +92,7 @@ func TestInvalidResponseTarget(t *testing.T) {
 
 // TestInvalidURLAndJSON distinguishes constructor and response decoding failures.
 func TestInvalidURLAndJSON(t *testing.T) {
-	c, err := http_client.NewClient(t.Context(), testLogger{}, false, "http://[invalid")
+	c, err := goyla.NewClient(t.Context(), testLogger{}, false, "http://[invalid")
 	var parseErr *url.Error
 	require.ErrorAs(t, err, &parseErr)
 	assert.Nil(t, c)
@@ -101,7 +101,7 @@ func TestInvalidURLAndJSON(t *testing.T) {
 		_, _ = io.WriteString(w, `{`)
 	}))
 	t.Cleanup(srv.Close)
-	c, err = http_client.NewClient(t.Context(), testLogger{}, false, srv.URL)
+	c, err = goyla.NewClient(t.Context(), testLogger{}, false, srv.URL)
 	require.NoError(t, err)
 	result, status, err := c.Get("/")
 	var syntaxErr *json.SyntaxError
@@ -116,7 +116,7 @@ func TestCertificateReader(t *testing.T) {
 		_, _ = io.WriteString(w, `{"name":"Bilge"}`)
 	}))
 	t.Cleanup(srv.Close)
-	base, err := http_client.NewClientWithResponse[user](t.Context(), testLogger{}, false, srv.URL, http_client.Options{})
+	base, err := goyla.NewClientWithResponse[user](t.Context(), testLogger{}, false, srv.URL, goyla.Options{})
 	require.NoError(t, err)
 
 	c, err := base.Copy().WithCertificateFile(iotest.ErrReader(io.ErrUnexpectedEOF), false)
@@ -152,7 +152,7 @@ func TestVerboseBodyLimit(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	log := &diagnosticLog{}
-	c, err := http_client.NewClient(t.Context(), log, true, srv.URL)
+	c, err := goyla.NewClient(t.Context(), log, true, srv.URL)
 	require.NoError(t, err)
 
 	capture, err := os.CreateTemp(t.TempDir(), "verbose-*")
@@ -184,14 +184,14 @@ func TestFailedDialStats(t *testing.T) {
 	srv.Close()
 	proxy, err := url.Parse(srv.URL)
 	require.NoError(t, err)
-	stats := &http_client.ConnStats{}
-	base, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, http_client.Options{
+	stats := &goyla.ConnStats{}
+	base, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, goyla.Options{
 		DialTimeout: time.Second,
 		Stats:       stats,
 	})
 	require.NoError(t, err)
 
-	for _, c := range []http_client.Client{base, base.Copy().WithProxy(proxy)} {
+	for _, c := range []goyla.Client{base, base.Copy().WithProxy(proxy)} {
 		got, status, err := c.Get("/")
 		assert.Error(t, err)
 		assert.Nil(t, got)

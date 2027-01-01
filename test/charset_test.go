@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/akdilsiz/go-http-client"
+	"github.com/akdilsiz/goyla"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -48,8 +48,8 @@ func TestCharsetVectors(t *testing.T) {
 				_, _ = w.Write(wire)
 			}))
 			t.Cleanup(srv.Close)
-			c, err := http_client.NewClientWithResponse[string](t.Context(), testLogger{}, false, srv.URL, http_client.Options{
-				RequestFormat: http_client.FormatJSON, ResponseFormat: http_client.FormatJSON, RequestCharset: tc.label,
+			c, err := goyla.NewClientWithResponse[string](t.Context(), testLogger{}, false, srv.URL, goyla.Options{
+				RequestFormat: goyla.FormatJSON, ResponseFormat: goyla.FormatJSON, RequestCharset: tc.label,
 			})
 			require.NoError(t, err)
 			got, status, err := c.Copy().Post("/", tc.text)
@@ -79,21 +79,21 @@ func TestASCIIUnicode(t *testing.T) {
 		_, _ = w.Write(body)
 	}))
 	t.Cleanup(srv.Close)
-	base, err := http_client.NewClientWithResponse[book](t.Context(), testLogger{}, false, srv.URL, http_client.Options{RequestFormat: http_client.FormatJSON, ResponseFormat: http_client.FormatJSON})
+	base, err := goyla.NewClientWithResponse[book](t.Context(), testLogger{}, false, srv.URL, goyla.Options{RequestFormat: goyla.FormatJSON, ResponseFormat: goyla.FormatJSON})
 	require.NoError(t, err)
-	ascii, err := http_client.WithCharset(base, "ASCII")
+	ascii, err := goyla.WithCharset(base, "ASCII")
 	require.NoError(t, err)
 	got, _, err := ascii.Post("/json", book{Title: text})
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, text, got.Title)
-	x, err := http_client.WithFormat(ascii, http_client.FormatXML)
+	x, err := goyla.WithFormat(ascii, goyla.FormatXML)
 	require.NoError(t, err)
 	got, _, err = x.Post("/xml", book{Title: text})
 	require.NoError(t, err)
 	assert.Equal(t, text, got.Title)
-	lines, err := http_client.NewClientWithResponse[[]string](t.Context(), testLogger{}, false, srv.URL, http_client.Options{
-		RequestFormat: http_client.FormatJSONL, ResponseFormat: http_client.FormatJSONL, RequestCharset: "us-ascii",
+	lines, err := goyla.NewClientWithResponse[[]string](t.Context(), testLogger{}, false, srv.URL, goyla.Options{
+		RequestFormat: goyla.FormatJSONL, ResponseFormat: goyla.FormatJSONL, RequestCharset: "us-ascii",
 	})
 	require.NoError(t, err)
 	items, _, err := lines.Post("/lines", []string{text, text})
@@ -124,7 +124,7 @@ func TestUTF16(t *testing.T) {
 				_, _ = w.Write(wire)
 			}))
 			t.Cleanup(srv.Close)
-			c, err := http_client.NewClientWithResponse[string](t.Context(), testLogger{}, false, srv.URL, http_client.Options{RequestFormat: http_client.FormatJSON, RequestCharset: tc.header})
+			c, err := goyla.NewClientWithResponse[string](t.Context(), testLogger{}, false, srv.URL, goyla.Options{RequestFormat: goyla.FormatJSON, RequestCharset: tc.header})
 			require.NoError(t, err)
 			got, _, err := c.Post("/", tc.want)
 			require.NoError(t, err)
@@ -148,9 +148,9 @@ func TestXMLCharset(t *testing.T) {
 		_, _ = io.WriteString(w, wire)
 	}))
 	t.Cleanup(srv.Close)
-	base, err := http_client.NewClientWithResponse[book](t.Context(), testLogger{}, false, srv.URL, http_client.Options{RequestFormat: http_client.FormatXML, ResponseFormat: http_client.FormatXML})
+	base, err := goyla.NewClientWithResponse[book](t.Context(), testLogger{}, false, srv.URL, goyla.Options{RequestFormat: goyla.FormatXML, ResponseFormat: goyla.FormatXML})
 	require.NoError(t, err)
-	c, err := http_client.WithRequestCharset(base, "shift-jis")
+	c, err := goyla.WithRequestCharset(base, "shift-jis")
 	require.NoError(t, err)
 	got, _, err := c.Post("/header", book{ID: 1, Title: "日本語"})
 	require.NoError(t, err)
@@ -176,8 +176,8 @@ func TestCharsetStream(t *testing.T) {
 		_, _ = io.WriteString(w, wire[2:])
 	}))
 	t.Cleanup(srv.Close)
-	c, err := http_client.NewClientWithResponse[[]string](t.Context(), testLogger{}, false, srv.URL, http_client.Options{
-		RequestFormat: http_client.FormatJSONL, ResponseFormat: http_client.FormatJSONL, RequestCharset: "shift_jis",
+	c, err := goyla.NewClientWithResponse[[]string](t.Context(), testLogger{}, false, srv.URL, goyla.Options{
+		RequestFormat: goyla.FormatJSONL, ResponseFormat: goyla.FormatJSONL, RequestCharset: "shift_jis",
 		MaxJSONLLineBytes: 4, MaxResponseBytes: len(wire),
 	})
 	require.NoError(t, err)
@@ -186,36 +186,36 @@ func TestCharsetStream(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, &want, items)
 	var got []string
-	err = http_client.StreamJSONL(t.Context(), c, "/", func(s string) error { got = append(got, s); return nil })
+	err = goyla.StreamJSONL(t.Context(), c, "/", func(s string) error { got = append(got, s); return nil })
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
 }
 
 // TestCharsetValidation rejects invalid labels and incompatible binary and record formats.
 func TestCharsetValidation(t *testing.T) {
-	for _, opts := range []http_client.Options{
+	for _, opts := range []goyla.Options{
 		{RequestCharset: "not-a-codec"}, {ResponseCharset: "UTF-32"},
 		{RequestCharset: "utf-8\r\nX-Test: bad"},
-		{RequestFormat: http_client.FormatBinary, RequestCharset: "utf-8"},
-		{ResponseFormat: http_client.FormatBinary, ResponseCharset: "ASCII"},
-		{ResponseFormat: http_client.FormatJSONL, ResponseCharset: "utf-16le"},
-		{RequestFormat: http_client.FormatJSONL, RequestCharset: "utf-16"},
+		{RequestFormat: goyla.FormatBinary, RequestCharset: "utf-8"},
+		{ResponseFormat: goyla.FormatBinary, ResponseCharset: "ASCII"},
+		{ResponseFormat: goyla.FormatJSONL, ResponseCharset: "utf-16le"},
+		{RequestFormat: goyla.FormatJSONL, RequestCharset: "utf-16"},
 	} {
-		c, err := http_client.NewClientWithResponse[[]byte](t.Context(), testLogger{}, false, "http://127.0.0.1", opts)
+		c, err := goyla.NewClientWithResponse[[]byte](t.Context(), testLogger{}, false, "http://127.0.0.1", opts)
 		assert.Error(t, err)
 		assert.Nil(t, c)
 	}
-	base, err := http_client.NewClient(t.Context(), testLogger{}, false, "http://127.0.0.1")
+	base, err := goyla.NewClient(t.Context(), testLogger{}, false, "http://127.0.0.1")
 	require.NoError(t, err)
-	_, err = http_client.WithCharset[book](nil, "ASCII")
+	_, err = goyla.WithCharset[book](nil, "ASCII")
 	assert.Error(t, err)
-	_, err = http_client.WithRequestCharset(base, "unknown")
+	_, err = goyla.WithRequestCharset(base, "unknown")
 	assert.Error(t, err)
-	_, err = http_client.WithResponseCharset(base, "unknown")
+	_, err = goyla.WithResponseCharset(base, "unknown")
 	assert.Error(t, err)
-	lines, err := http_client.WithRequestFormat(base, http_client.FormatJSONL)
+	lines, err := goyla.WithRequestFormat(base, goyla.FormatJSONL)
 	require.NoError(t, err)
-	_, err = http_client.WithRequestCharset(lines, "utf-16be")
+	_, err = goyla.WithRequestCharset(lines, "utf-16be")
 	assert.Error(t, err)
 }
 
@@ -236,18 +236,18 @@ func TestCharsetCopy(t *testing.T) {
 		_, _ = io.WriteString(w, `"日本語 中文 한글 مرحبا İ 😀"`)
 	}))
 	t.Cleanup(srv.Close)
-	base, err := http_client.NewClientWithResponse[string](t.Context(), testLogger{}, false, srv.URL, http_client.Options{})
+	base, err := goyla.NewClientWithResponse[string](t.Context(), testLogger{}, false, srv.URL, goyla.Options{})
 	require.NoError(t, err)
-	legacy, err := http_client.WithCharset(base, "cp1254")
+	legacy, err := goyla.WithCharset(base, "cp1254")
 	require.NoError(t, err)
 	got, _, err := legacy.Copy().JSON().Post("/legacy", []byte(payload))
 	require.NoError(t, err)
 	assert.Equal(t, "İğış€", *got)
-	reset, err := http_client.WithResponseCharset(legacy, "")
+	reset, err := goyla.WithResponseCharset(legacy, "")
 	require.NoError(t, err)
-	reset, err = http_client.WithRequestCharset(reset, "utf8")
+	reset, err = goyla.WithRequestCharset(reset, "utf8")
 	require.NoError(t, err)
-	for _, c := range []http_client.TypedClient[string]{base, reset} {
+	for _, c := range []goyla.TypedClient[string]{base, reset} {
 		got, _, err = c.JSON().Get("/unicode")
 		require.NoError(t, err)
 		assert.Equal(t, "日本語 中文 한글 مرحبا İ 😀", *got)
@@ -271,7 +271,7 @@ func TestCharsetRejectsLossyText(t *testing.T) {
 				_, _ = io.WriteString(w, tc.body)
 			}))
 			t.Cleanup(srv.Close)
-			c, err := http_client.NewClientWithResponse[string](t.Context(), testLogger{}, false, srv.URL, http_client.Options{ResponseCharset: tc.encoding})
+			c, err := goyla.NewClientWithResponse[string](t.Context(), testLogger{}, false, srv.URL, goyla.Options{ResponseCharset: tc.encoding})
 			require.NoError(t, err)
 			got, status, err := c.Get("/")
 			assert.Error(t, err)
@@ -285,17 +285,17 @@ func TestCharsetRejectsLossyText(t *testing.T) {
 func TestUnrepresentableRequest(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) { t.Error("unexpected dispatch") }))
 	t.Cleanup(srv.Close)
-	c, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, http_client.Options{RequestFormat: http_client.FormatJSON, RequestCharset: "ISO-8859-1"})
+	c, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, goyla.Options{RequestFormat: goyla.FormatJSON, RequestCharset: "ISO-8859-1"})
 	require.NoError(t, err)
 	_, _, err = c.Post("/", "東京")
 	assert.Error(t, err)
-	lines, err := http_client.WithRequestFormat(c, http_client.FormatJSONL)
+	lines, err := goyla.WithRequestFormat(c, goyla.FormatJSONL)
 	require.NoError(t, err)
 	_, _, err = lines.Post("/", []string{"one", "中文"})
 	assert.ErrorContains(t, err, "line 2")
-	x, err := http_client.WithRequestFormat(c, http_client.FormatXML)
+	x, err := goyla.WithRequestFormat(c, goyla.FormatXML)
 	require.NoError(t, err)
-	x, err = http_client.WithRequestCharset(x, "ascii")
+	x, err = goyla.WithRequestCharset(x, "ascii")
 	require.NoError(t, err)
 	type document struct {
 		Title string `xml:"标题"`
@@ -315,7 +315,7 @@ func TestXMLDeclarationErrors(t *testing.T) {
 			_, _ = io.WriteString(w, `<?xml version="1.0" encoding="`+fixture.decl+`"?><book/>`)
 		}))
 		t.Cleanup(srv.Close)
-		c, err := http_client.NewClientWithResponse[book](t.Context(), testLogger{}, false, srv.URL, http_client.Options{ResponseFormat: http_client.FormatXML})
+		c, err := goyla.NewClientWithResponse[book](t.Context(), testLogger{}, false, srv.URL, goyla.Options{ResponseFormat: goyla.FormatXML})
 		require.NoError(t, err)
 		_, _, err = c.Get("/")
 		assert.Error(t, err)
@@ -342,10 +342,10 @@ func TestUnicodeStream(t *testing.T) {
 	t.Cleanup(srv.Close)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	base, err := http_client.NewClient(ctx, testLogger{}, false, srv.URL)
+	base, err := goyla.NewClient(ctx, testLogger{}, false, srv.URL)
 	require.NoError(t, err)
 	var got []string
-	err = http_client.StreamJSONL(ctx, base, "/", func(s string) error {
+	err = goyla.StreamJSONL(ctx, base, "/", func(s string) error {
 		got = append(got, s)
 		if len(got) == 1 {
 			close(first)
