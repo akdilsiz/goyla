@@ -321,14 +321,6 @@ func (r *client[T]) Copy() TypedClient[T] {
 	return r.copy()
 }
 
-func (r *client[T]) TFA(tfaIdentifier, tfaCode string) TypedClient[T] {
-	r.mut.Lock()
-	r.headers.Set("x-tfaidentifier", tfaIdentifier)
-	r.headers.Set("x-tfacode", tfaCode)
-	r.mut.Unlock()
-	return r
-}
-
 func (r *client[T]) AddRequestHeader(key, value string) TypedClient[T] {
 	r.mut.Lock()
 	r.headers.Set(key, value)

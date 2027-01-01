@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -15,6 +16,80 @@ import (
 
 	"github.com/fasthttp/websocket"
 )
+
+// writeFaultConn injects a transport error without depending on TCP timing.
+type writeFaultConn struct {
+	net.Conn
+	fault error
+}
+
+// Write forwards the initial handshake until a test arms the fault.
+func (c *writeFaultConn) Write(data []byte) (int, error) {
+	if c.fault != nil {
+		return 0, c.fault
+	}
+	return c.Conn.Write(data)
+}
+
+// TestProxyNegotiationWriteErrors distinguishes a lost CONNECT write from a
+// local refusal and verifies that a SOCKS greeting timeout reaches the caller.
+func TestProxyNegotiationWriteErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name, scheme string
+		fault        error
+		retry, timed bool
+	}{
+		{"broken pipe", "http", syscall.EPIPE, true, false},
+		{"canceled", "http", context.Canceled, false, false},
+		{"denied", "http", syscall.EACCES, false, false},
+		{"SOCKS timeout", "socks5", os.ErrDeadlineExceeded, true, true},
+		{"SOCKS refusal", "socks5h", syscall.EACCES, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			local, peer := net.Pipe()
+			t.Cleanup(func() {
+				// Neither end has buffered data to flush after the injected failure.
+				_ = local.Close()
+				_ = peer.Close()
+			})
+			route := proxyRoute{scheme: tc.scheme, network: "tcp4", address: "127.0.0.1:1080"}
+			raw := &writeFaultConn{Conn: local, fault: tc.fault}
+			conn, err := route.negotiate(ctx, raw, "127.0.0.1:443")
+			if err == nil || conn != nil || ctx.Err() != nil {
+				t.Fatal("expected negotiation failure before the context expired")
+			}
+			if errors.Is(err, context.DeadlineExceeded) != tc.timed || retrySocket(err) != tc.retry {
+				t.Fatalf("unexpected timeout or retry classification: %v", err)
+			}
+		})
+	}
+}
+
+// TestProxyBypassBoundaries checks the host and port before DNS resolution.
+func TestProxyBypassBoundaries(t *testing.T) {
+	rules, err := parseProxyRules([]string{" ", "*.example.test:443"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := proxyRoute{bypass: rules}
+	for _, tc := range []struct {
+		address string
+		want    bool
+	}{
+		{"API.Example.Test.:443", true},
+		{"example.test:443", false},
+		{"notexample.test:443", false},
+		{"api.example.test:80", false},
+		{"api.example.test", false},
+		{"bad..example.test:443", false},
+	} {
+		if got := route.bypasses(tc.address); got != tc.want {
+			t.Errorf("bypasses(%q) = %v, want %v", tc.address, got, tc.want)
+		}
+	}
+}
 
 // TestProxyDialRetryClassification injects TCP errors before connect. A
 // local synthetic address is never contacted and no dial details may leak.

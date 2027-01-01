@@ -555,6 +555,7 @@ func TestWebSocketInvalidTunnelTarget(t *testing.T) {
 	defer cancel()
 	for _, tc := range []struct{ endpoint, path string }{
 		{peer.URL, "/bad%zz"},
+		{"/relative", "/events"},
 		{"http://127.0.0.1:70000", "/"},
 		{"http://127.0.0.1:0", "/"},
 	} {
