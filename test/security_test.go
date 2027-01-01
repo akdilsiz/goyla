@@ -64,7 +64,7 @@ func TestRequestLogPrivacy(t *testing.T) {
 	_, err = c.WithCertificateFile(iotest.ErrReader(readErr), false)
 	assert.ErrorIs(t, err, readErr)
 	cancel()
-	for _, send := range []func(string, any) (*goyla.Response, int, error){c.Post, c.Put, c.Patch} {
+	for _, send := range []func(string, any) (*goyla.Response, int, error){c.Post, c.Put, c.Patch, c.Copy().JSON().Query} {
 		_, _, err = send("/"+marker, nil)
 		assert.ErrorIs(t, err, context.Canceled)
 	}
@@ -119,7 +119,7 @@ func TestRequestOrigin(t *testing.T) {
 	const markerHeader = "X-Local-Probe"
 	c.AddRequestHeader(markerHeader, "synthetic")
 	path := ":" + u.Port() + "/probe"
-	for _, send := range []func(string, any) (*goyla.Response, int, error){c.Post, c.Put, c.Patch} {
+	for _, send := range []func(string, any) (*goyla.Response, int, error){c.Post, c.Put, c.Patch, c.Copy().JSON().Query} {
 		result, status, err := send(path, nil)
 		assert.Error(t, err)
 		assert.Nil(t, result)

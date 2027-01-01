@@ -193,7 +193,9 @@ func (r *client[T]) setBody(req *fasthttp.Request, body any) error {
 	case FormatXML:
 		data, err = xml.Marshal(body)
 	case FormatJSONL:
-		data, err = encodeJSONL(body, r.formats.lineLimit(), r.formats.out)
+		var buf bytes.Buffer
+		err = encodeJSONL(&buf, body, r.formats.lineLimit(), 0, r.formats.out)
+		data = buf.Bytes()
 	default:
 		return fmt.Errorf("http_client: body must be []byte, got %T", body)
 	}

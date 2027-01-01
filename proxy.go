@@ -68,6 +68,7 @@ func WithoutProxy[T any](c TypedClient[T]) (TypedClient[T], error) {
 	r := base.copy()
 	r.ownClient()
 	r.proxy = nil
+	r.proxyErr = nil
 	r.client.DialTimeout = r.directDial
 	return r, nil
 }
@@ -78,6 +79,7 @@ func (r *client[T]) configureProxy(opts ProxyOptions) error {
 	route, err := newProxyRoute(r._url, opts)
 	r.ownClient()
 	r.proxy = route
+	r.proxyErr = err
 	if err != nil {
 		r.client.DialTimeout = func(string, time.Duration) (net.Conn, error) { return nil, err }
 		return err
