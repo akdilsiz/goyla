@@ -1,0 +1,36 @@
+// Source: writer-session.dot. Guide: ../websocket-writer.md.
+// Implemented by WebSocket.serve, run, reconnect and finishWrites.
+digraph Session {
+  graph [bgcolor="#f8fafc", pad=0.24, nodesep=0.35, ranksep=0.34, labelloc=t,
+         label="02   /   Writer loop and recovery\n ", fontname="DejaVu Sans Bold", fontsize=15, fontcolor="#102d47"];
+  node [shape=box, style="rounded,filled", margin="0.16,0.10", color="#94a9c0", fillcolor="white",
+        fontcolor="#102d47", fontname="DejaVu Sans", fontsize=11];
+  edge [color="#536d84", fontcolor="#334e68", fontname="DejaVu Sans", fontsize=10, arrowsize=0.7];
+
+  loop [label="Active connection  ·  serve\nWait for the next event", fillcolor="#163956", fontcolor="white", color="#163956"];
+  ping [label="Write a ping\nwith a deadline"];
+  check [label="Message claimed\nSession still active?", fillcolor="#e0edff", color="#5281be"];
+  write [label="Set a fresh socket deadline\nIf set, write once"];
+  result [label="Report the local result\nNever requeue this write", fillcolor="#d7f5e9", color="#21846c"];
+  cancel [label="Report cancellation\nSkip the socket write"];
+  close [label="Close transport and join reader\nRetry enabled and transient?", fillcolor="#fff1ce", color="#c28c24"];
+  retry [label="Back off and redial\nKeep pending deadlines"];
+  stop [label="End session  ·  Wake waiters\nFail remaining queued writes", fillcolor="#ffe5de", color="#c97159"];
+
+  loop -> check [label=" write"];
+  loop -> ping [label=" tick"];
+  loop -> close [label=" reader exit / stop"];
+  check -> write [label=" yes"];
+  check -> cancel [label=" no"];
+  cancel -> loop [label=" resume select"];
+  write -> result;
+  result -> loop [label=" success"];
+  result -> close [label=" error"];
+  ping -> loop [label=" sent"];
+  ping -> close [label=" error"];
+  close -> retry [label=" yes"];
+  close -> stop [label=" no / canceled"];
+  retry -> loop [label=" connected"];
+  retry -> retry [label=" transient"];
+  retry -> stop [label=" rejected / canceled"];
+}
