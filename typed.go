@@ -83,6 +83,10 @@ type TypedClient[T any] interface {
 	// POST requests are not retried.
 	Post(path string, body interface{}) (*T, int, error)
 
+	// Query sends an RFC 10008 QUERY with a Content-Type supplied by the
+	// request format or caller. Like Put, it may retry a connection failure.
+	Query(path string, body any) (*T, int, error)
+
 	// Put sends the same body types as Post. A retryable connection
 	// failure may cause the request to be sent again.
 	Put(path string, body interface{}) (*T, int, error)

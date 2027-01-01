@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -384,72 +385,47 @@ func (r *client[T]) JSON(headers ...map[string]string) TypedClient[T] {
 
 // Post sends a POST request and decodes the configured response model.
 func (r *client[T]) Post(path string, body interface{}) (*T, int, error) {
-	req := fasthttp.AcquireRequest()
-	defer fasthttp.ReleaseRequest(req)
-	resp := fasthttp.AcquireResponse()
-	defer fasthttp.ReleaseResponse(resp)
+	return r.requestWithBody(fasthttp.MethodPost, "Post", path, body)
+}
 
-	target, err := r.prepareRequest(req, fasthttp.MethodPost, path)
-	if err != nil {
-		return nil, -1, err
-	}
-
-	if err = r.setBody(req, body); err != nil {
-		return nil, -1, err
-	}
-
-	if err = r.do(req, resp); err != nil {
-		r.lgr.Error("http_client", "Post", "request failed")
-		return nil, -1, err
-	}
-
-	rsp, err := r.response(fasthttp.MethodPost, target, resp)
-	if err != nil {
-		return nil, -1, err
-	}
-
-	return rsp, resp.StatusCode(), nil
+// Query sends an idempotent HTTP QUERY as defined in RFC 10008.
+func (r *client[T]) Query(path string, body any) (*T, int, error) {
+	return r.requestWithBody(fasthttp.MethodQuery, "Query", path, body)
 }
 
 // Put sends a PUT request and decodes the configured response model.
 func (r *client[T]) Put(path string, body interface{}) (*T, int, error) {
-	req := fasthttp.AcquireRequest()
-	defer fasthttp.ReleaseRequest(req)
-	resp := fasthttp.AcquireResponse()
-	defer fasthttp.ReleaseResponse(resp)
-
-	target, err := r.prepareRequest(req, fasthttp.MethodPut, path)
-	if err != nil {
-		return nil, -1, err
-	}
-
-	if err = r.setBody(req, body); err != nil {
-		return nil, -1, err
-	}
-
-	if err = r.do(req, resp); err != nil {
-		r.lgr.Error("http_client", "Put", "request failed")
-		return nil, -1, err
-	}
-
-	rsp, err := r.response(fasthttp.MethodPut, target, resp)
-	if err != nil {
-		return nil, -1, err
-	}
-
-	return rsp, resp.StatusCode(), nil
+	return r.requestWithBody(fasthttp.MethodPut, "Put", path, body)
 }
 
 // Patch sends a PATCH request and decodes the configured response model.
 func (r *client[T]) Patch(path string, body interface{}) (*T, int, error) {
+	return r.requestWithBody(fasthttp.MethodPatch, "Patch", path, body)
+}
+
+// requestWithBody uses the same origin, encoding and response path for all
+// methods with a payload. Only QUERY requires an explicit media type.
+func (r *client[T]) requestWithBody(method, operation, path string, body any) (*T, int, error) {
 	req := fasthttp.AcquireRequest()
 	defer fasthttp.ReleaseRequest(req)
 	resp := fasthttp.AcquireResponse()
 	defer fasthttp.ReleaseResponse(resp)
 
-	target, err := r.prepareRequest(req, fasthttp.MethodPatch, path)
+	target, err := r.prepareRequest(req, method, path)
 	if err != nil {
 		return nil, -1, err
+	}
+
+	// RFC 10008 requires an explicit query language. Do not rely on
+	// fasthttp's default form content type or infer a type from raw bytes.
+	if method == fasthttp.MethodQuery {
+		media, _, parseErr := mime.ParseMediaType(string(req.Header.ContentType()))
+		if parseErr != nil || !strings.Contains(media, "/") || strings.Contains(media, "*") {
+			return nil, -1, errors.New("http_client: QUERY requires a valid Content-Type")
+		}
+		if f := r.formats.request; f != FormatDefault && !f.accepts(media) {
+			return nil, -1, errors.New("http_client: QUERY Content-Type conflicts with request format")
+		}
 	}
 
 	if err = r.setBody(req, body); err != nil {
@@ -457,11 +433,11 @@ func (r *client[T]) Patch(path string, body interface{}) (*T, int, error) {
 	}
 
 	if err = r.do(req, resp); err != nil {
-		r.lgr.Error("http_client", "Patch", "request failed")
+		r.lgr.Error("http_client", operation, "request failed")
 		return nil, -1, err
 	}
 
-	rsp, err := r.response(fasthttp.MethodPatch, target, resp)
+	rsp, err := r.response(method, target, resp)
 	if err != nil {
 		return nil, -1, err
 	}

@@ -51,6 +51,9 @@
 // also encode Go values. [TypedClient.JSON] and [TypedClient.Binary] set
 // request headers only; they do not select an encoder or decoder.
 //
+// [TypedClient.Query] sends a safe, idempotent HTTP QUERY (RFC 10008).
+// Set a request format or an explicit Content-Type for pre-encoded bytes.
+//
 // Check the Go error first, then the HTTP status, then any application-level
 // fields. A non-2xx status alone is not a Go error. Request, transport and
 // decoding errors return a nil result and status -1, even if the server
@@ -66,7 +69,7 @@
 // does not interrupt an ordinary in-flight request. [StreamJSONL] also
 // interrupts connected reads on cancellation. Use [Options] for I/O timeouts.
 //
-// Get, Ping (HTTP HEAD) and Put are eligible for automatic retries
+// Get, Ping (HTTP HEAD), Put and Query are eligible for automatic retries
 // after retryable connection failures. Timeouts and HTTP status codes do not
 // trigger retries. A failed write may still have reached the server.
 //

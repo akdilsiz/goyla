@@ -104,8 +104,8 @@ func fetchUser(ctx context.Context, baseURL string) (*UserResponse, int, error) 
 ```
 
 Pass `UserResponse`, not `*UserResponse`. The client has type
-`TypedClient[UserResponse]`. `Get`, `Ping`, `Post`, `Put`, `Patch` and `Delete` each
-return `(*UserResponse, int, error)`. `Copy()` and header configuration keep
+`TypedClient[UserResponse]`. `Get`, `Ping`, `Post`, `Put`, `Patch`,
+`Query` and `Delete` each return `(*UserResponse, int, error)`. `Copy()` and header configuration keep
 the same model. Use `User` for a bare resource or `[]User` for an array.
 Do not use `WithCustomResponse` to change the envelope: it only binds `data`
 on the default `Response`.
@@ -132,6 +132,42 @@ For endpoints that return **204 No Content**, check the status rather than
 requiring `GetSuccess()`. For an untyped result, `GetDataFromPointer()`
 returns the decoded value or `nil`; `GetData()` exposes the underlying pointer.
 Use `GetErrors()` for field errors and `GetTotalCount()` for list metadata.
+
+## Send an HTTP QUERY
+
+`client.Query(path, body)` sends the safe, idempotent HTTP method defined in
+[RFC 10008](https://datatracker.ietf.org/doc/rfc10008/). The body describes a
+read-only query. It is not converted to URL parameters. The server must support
+`QUERY` and the query language you send.
+
+For an endpoint accepting JSON, select the request encoder on a copy:
+
+```go
+search, err := goyla.WithRequestFormat(client, goyla.FormatJSON)
+if err != nil {
+    return err
+}
+filter := struct {
+    Name string `json:"name"`
+}{Name: "Bilge"}
+resp, status, err := search.Query("/users?page=2", filter)
+```
+
+Check the error and status [as for other requests](#read-the-result-in-order).
+For pre-encoded bytes, use a client with the default request format and set
+`Content-Type` explicitly, for example with `client.Copy().JSON()`. Goyla
+rejects a missing or malformed media type before dispatch. An explicit codec
+requires a compatible media type. You are responsible for matching raw bytes
+to their declared query language.
+
+Goyla does not silently substitute POST or GET, follow a redirect, discover
+query formats or cache results. A retryable connection failure may resend the
+body; timeouts and HTTP error statuses do not trigger replay. If you cache
+results yourself, include the query body and its metadata in your cache key.
+
+**Upgrading to v0.6.0:** external implementations and mocks of `TypedClient[T]`
+(including `Client`) must add `Query(path string, body any) (*T, int, error)`.
+Clients returned by Goyla's constructors already implement it.
 
 ## Check an endpoint with HEAD
 
@@ -166,7 +202,8 @@ failure returns `nil, -1, err`.
   values with `url.Values.Encode()`. The effective scheme, host and port must
   match the base URL before any client headers are attached. This applies to
   `Ping` and `StreamJSONL` too. To change hosts, create a separate client.
-- `Get`, `Ping` and `Delete` take a path. `Post`, `Put` and `Patch` also take a body.
+- `Get`, `Ping` and `Delete` take a path. `Post`, `Put`, `Patch` and `Query`
+  also take a body.
 - `Copy()` clones the current headers and clears the custom response target.
   Configure the base once, then create a copy **before** setting request-only
   headers. Each request captures its data destination before dispatch. A later
