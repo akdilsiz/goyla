@@ -1,6 +1,6 @@
 # Requests and responses
 
-[Quickstart](../README.md) · [Formats and streaming](formats.md) · [Transport and TLS](transport.md)
+[Quickstart](../README.md) · [Formats and streaming](formats.md) · [Transport and TLS](transport.md) · [WebSockets](websocket.md)
 
 ## Choose a response model
 
@@ -177,7 +177,7 @@ failure returns `nil, -1, err`.
 - `Auth(token, secret)` sets `x-api-token` and `x-api-secret`, not a Bearer
   header. `OTC(session)` sets `x-otc-session`. Use HTTPS and attach credentials
   to a request copy, not a base shared across users.
-- `WithCustomName("catalog")` sets `Client` to `go-http-client/catalog/0.5.0`.
+- `WithCustomName("catalog")` sets `Client` to `go-http-client/catalog/0.6.0`.
   `User-Agent` also includes the operating system and architecture.
 
 ## Binary requests and MessagePack

@@ -1,0 +1,123 @@
+# WebSockets
+
+[Requests](requests.md) · [Transport and TLS](transport.md)
+
+Use `goyla.DialWebSocket` with a client from one of Goyla's constructors.
+An HTTPS base URL opens a secure WebSocket (WSS). HTTP opens WS; use it
+only on an isolated test network. A base path of `/api` and a suffix of
+`/events` produce `/api/events`. The suffix cannot change the host or port.
+
+## Exchange a message
+
+The following function expects a peer that echoes JSON. The context covers
+both the handshake and the lifetime of the session. Pass an application
+context with a deadline appropriate for the exchange.
+
+```go
+package example
+
+import (
+	"context"
+
+	"github.com/akdilsiz/goyla"
+)
+
+// Event is the complete message, not a field in an HTTP response envelope.
+type Event struct {
+	Name string `json:"name"`
+}
+
+// Echo sends an event and reads one reply from a JSON echo endpoint.
+func Echo(ctx context.Context, client goyla.Client) (Event, error) {
+	ws, err := goyla.DialWebSocket(ctx, client, "/events", goyla.WebSocketOptions{})
+	if err != nil {
+		return Event{}, err
+	}
+	defer ws.Close()
+
+	if err := ws.WriteJSON(Event{Name: "Bilge"}); err != nil {
+		return Event{}, err
+	}
+	var reply Event
+	if err := ws.ReadJSON(&reply); err != nil {
+		return Event{}, err
+	}
+	return reply, nil
+}
+```
+
+## Choose the message format
+
+Each call exchanges **one WebSocket message**, not one network frame. The
+peer must agree on the format. No envelope, type prefix or format detection
+is added. HTTP request and response codecs do not select a WebSocket codec.
+
+| Payload | Write | Read | Wire type |
+| --- | --- | --- | --- |
+| UTF-8 text | `WriteText(text)` | `text, err := ws.ReadText()` | Text |
+| Raw bytes | `WriteBinary(data)` | `data, err := ws.ReadBinary()` | Binary |
+| JSON value | `WriteJSON(value)` | `ReadJSON(&value)` | Text |
+| JSON Lines batch | `WriteJSONL(rows)` | `ReadJSONL(&rows)` | Text |
+| XML document | `WriteXML(value)` | `ReadXML(&value)` | Text |
+| MessagePack value | `WriteMsgpack(value)` | `ReadMsgpack(&value)` | Binary |
+
+Text messages must be UTF-8. A read with the wrong wire type consumes that
+message and returns an error. Read structured data into a non-nil pointer.
+Discard the result if decoding fails. For JSON Lines, send a slice or array
+and receive into a slice. Records use LF or CRLF; the last record may omit
+the delimiter. A batch is decoded within one message, never across messages.
+The destination slice is replaced only on success.
+
+## Connection lifecycle
+
+- The connection uses a snapshot of the client's headers, TLS trust, pin and
+  proxy route. Configure the client before dialing. Host, upgrade, framing
+  and proxy authorization headers are not copied into the origin handshake.
+  Use WSS for sensitive traffic. Treat returned errors as sensitive.
+- `WebSocketOptions.HandshakeTimeout` defaults to 15 seconds per attempt.
+  `PingInterval` defaults to 10 seconds and must be shorter than `PongTimeout`
+  (30 seconds by default). The client processes control frames automatically.
+- `Options.MaxResponseBytes` bounds each message in either direction (16 MiB
+  by default). `Options.MaxJSONLLineBytes` bounds each JSON Lines record
+  (1 MiB by default). These are wire limits, not memory allocation limits.
+- Use one application reader. Drain messages promptly: there is one buffered
+  incoming slot. A stalled reader can end the session. Writes are serialized;
+  the handoff and the socket write each use `Options.WriteTimeout`. A write
+  can wait for a reconnect. Success does not confirm application delivery.
+- Cancel either context or call `Close` to stop. Explicit close attempts a
+  normal close frame and waits for the local reader to exit, not for a peer
+  acknowledgement. Repeated calls are safe.
+
+## Reconnection and delivery
+
+Enable retries with `goyla.WebSocketOptions{AutoReconnect: true}`. The first
+handshake is synchronous and is never retried. After a successful connection,
+the session joins the old reader before dialing again. Each attempt uses the
+original endpoint, headers, proxy route, TLS trust and pin. Changing the HTTP
+client later does not refresh a session's credentials. Close and dial a new
+session to apply new settings.
+
+| Event | Behavior with automatic reconnect enabled |
+| --- | --- |
+| Network error, missed pong, interrupted handshake or abnormal disconnect | Retry with backoff. |
+| Going away (1001), service restart (1012), try again later (1013) | Retry with backoff. |
+| Normal closure (1000), protocol, policy, size or application close | End the session and return the error. |
+| HTTP upgrade rejection, including redirects, 401, 429 or 503 | Stop. No redirect, credential forwarding to a new host or fallback to HTTP. |
+| Certificate verification or pin mismatch | Stop before sending the upgrade to that peer. |
+| Caller cancellation, client cancellation or `Close` | Stop waiting or dialing; do not start another connection. |
+
+Retries start at 100 ms and double up to 25 seconds. A short-lived upgrade
+does not reset the delay. After a connection lasts at least `PongTimeout`,
+the next outage starts at 100 ms again. Use a context deadline to bound the
+session: there is no fixed attempt count.
+
+A read may wait through a reconnect. Complete messages already received are
+delivered in order. Data lost during a disconnect cannot be recovered by the
+transport. Writes waiting for a connection can proceed after recovery. A
+write that times out before handoff is discarded. Once a write has started,
+its delivery may be uncertain even if it returns an error. Goyla never replays
+that write. Concurrent writers have no guaranteed ordering.
+
+Reconnection does not restore application subscriptions. If your protocol
+requires login, resubscription or a replay cursor on each connection, leave
+`AutoReconnect` disabled and explicitly redial after handling the error.

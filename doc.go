@@ -70,6 +70,13 @@
 // after retryable connection failures. Timeouts and HTTP status codes do not
 // trigger retries. A failed write may still have reached the server.
 //
+// # WebSockets
+//
+// [DialWebSocket] opens a dedicated connection at the client's origin. Use
+// [WebSocket] methods to read and write text, binary, JSON, JSON Lines, XML
+// or MessagePack messages. The caller must close the session. Reconnection
+// is opt-in and does not replay writes or restore application subscriptions.
+//
 // # Proxy routing
 //
 // By default no proxy is used and no proxy environment variables are read.
