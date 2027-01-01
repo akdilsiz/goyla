@@ -39,9 +39,11 @@ const (
 
 // formats is copied by value. Format changes never mutate another client's decoder.
 type formats struct {
-	request, response Format
-	out, in           charset
-	maxBytes, maxLine int
+	request, response  Format
+	out, in            charset
+	maxBytes, maxLine  int
+	requestCompression Compression
+	acceptEncoding     string
 }
 
 // mediaType returns the canonical HTTP media type for an explicit format.
@@ -164,7 +166,7 @@ func (r *client[T]) setFormatHeader(key string, f Format) {
 	r.headers.Set(key, media)
 }
 
-// setBody preserves pre-encoded bytes and encodes values only on explicit opt-in.
+// setBody serializes the request before any HTTP content coding is applied.
 func (r *client[T]) setBody(req *fasthttp.Request, body any) error {
 	if body == nil {
 		return nil
@@ -220,16 +222,20 @@ func (f formats) responseLimit() int {
 	return DefaultMaxResponseBytes
 }
 
-// readBody bounds network reads before allocation, including chunked responses.
+// readBody checks the decoded size after responseReader bounds the wire bytes.
 func (f formats) readBody(resp *fasthttp.Response) ([]byte, error) {
 	if !resp.IsBodyStream() {
 		return resp.Body(), nil
 	}
-	limit := f.responseLimit()
-	if resp.Header.ContentLength() > limit {
-		return nil, fasthttp.ErrBodyTooLarge
+	reader, err := f.responseReader(resp)
+	if err != nil {
+		return nil, err
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.BodyStream(), int64(limit)+1))
+	limit := f.responseLimit()
+	body, err := io.ReadAll(io.LimitReader(reader, int64(limit)+1))
+	if closeErr := reader.Close(); err == nil {
+		err = closeErr
+	}
 	if err != nil {
 		return nil, err
 	}

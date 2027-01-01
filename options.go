@@ -28,8 +28,17 @@ type Options struct {
 	// Content-Type, a Unicode BOM or the XML declaration select it, defaulting to UTF-8.
 	ResponseCharset string
 
-	// MaxResponseBytes bounds the entire reply. Zero keeps the legacy default for
-	// FormatDefault and uses DefaultMaxResponseBytes for explicit formats and streams.
+	// RequestCompression encodes nonempty HTTP bodies after serialization.
+	// The zero value sends the original bytes.
+	RequestCompression Compression
+
+	// AcceptCompression advertises the listed HTTP codings and enables decoding.
+	// An empty list leaves headers and response bytes under caller control.
+	AcceptCompression []Compression
+
+	// MaxResponseBytes bounds wire and decoded bytes separately. Zero uses
+	// DefaultMaxResponseBytes for explicit formats, streams and opted-in response
+	// compression. Otherwise FormatDefault retains its existing behavior.
 	MaxResponseBytes int
 
 	// MaxJSONLLineBytes bounds one record, excluding its LF or CRLF delimiter.

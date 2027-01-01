@@ -1,0 +1,32 @@
+// Source: http-compression.dot. Guide: ../formats.md#http-compression.
+// Implemented in compression.go, format.go and stream.go.
+digraph HTTPCompression {
+  graph [bgcolor="#f8fafc", pad=0.24, nodesep=0.36, ranksep=0.34, labelloc=t,
+         label="HTTP content coding  /  Independent directions\n ", fontname="DejaVu Sans Bold", fontsize=15, fontcolor="#102d47"];
+  node [shape=box, style="rounded,filled", margin="0.14,0.10", color="#94a9c0", fillcolor="white",
+        fontcolor="#102d47", fontname="DejaVu Sans", fontsize=11];
+  edge [color="#536d84", fontcolor="#334e68", fontname="DejaVu Sans", fontsize=10, arrowsize=0.7];
+  start [label="Validate options and origin\nSerialize body and apply charset", fillcolor="#163956", fontcolor="white", color="#163956"];
+  request [label="RequestCompression\nNonempty body?", fillcolor="#e0edff", color="#5281be"];
+  encode [label="Compress once\nSet Content-Encoding"];
+  send [label="Send HTTP request\nAdvertise AcceptCompression if set"];
+  response [label="Response decoding enabled?\nBody present?",fillcolor="#e0edff",color="#5281be"];
+  normal [label="Use normal response handling\nNo automatic decompression"];
+  wire [label="Bound wire bytes\nCheck Content-Encoding"];
+  decode [label="Decode incrementally\nBound decoded bytes"];
+  fail [label="Stop on conflict, invalid coding,\ncorruption or size error",fillcolor="#ffe5de",color="#c97159"];
+  read [label="Apply charset and format\nReturn value or yield JSONL rows", fillcolor="#d7f5e9", color="#21846c"];
+  start -> request;
+  request -> encode [label=" enabled + body"];
+  request -> send [label=" off / empty"];
+  encode -> send;
+  send -> response [label=" response"];
+  send -> fail [label=" conflicting header\n before dispatch"];
+  response -> normal [label=" no"];
+  response -> wire [label=" both yes"];
+  wire -> decode [label=" advertised coding"];
+  wire -> read [label=" identity"];
+  wire -> fail [label=" invalid / too large"];
+  decode -> fail [label=" error"];
+  decode -> read [label=" decoded bytes"];
+}

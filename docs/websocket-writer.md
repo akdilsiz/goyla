@@ -12,8 +12,8 @@ write, and a successful write is not an acknowledgement from the peer.**
 
 ![Direct handoff, FIFO and withdrawal](diagrams/writer-admission.svg)
 
-[Open the diagram](diagrams/writer-admission.svg) ·
-[Edit the Graphviz source](diagrams/writer-admission.dot)
+[Open diagram](diagrams/writer-admission.svg) ·
+[Graphviz source](diagrams/writer-admission.dot)
 
 1. **Prepare one message.** Each call borrows a `socketWrite` from `sync.Pool`
    or creates one. It has a buffer, a one-result channel, a reusable timer
@@ -74,8 +74,8 @@ with `os.ErrDeadlineExceeded` rather than being sent late.
 
 ![Writer loop and reconnect without replay](diagrams/writer-session.svg)
 
-[Open the diagram](diagrams/writer-session.svg) ·
-[Edit the Graphviz source](diagrams/writer-session.dot)
+[Open diagram](diagrams/writer-session.svg) ·
+[Graphviz source](diagrams/writer-session.dot)
 
 `serve` waits for a direct handoff or FIFO signal, a ping tick, the reader
 exiting or session cancellation. It does not guarantee priority between

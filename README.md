@@ -9,7 +9,7 @@
 [Requests and responses](docs/requests.md) ·
 [Formats and streaming](docs/formats.md) ·
 [Transport and TLS](docs/transport.md) ·
-[WebSockets](docs/websocket.md)
+[WebSockets](docs/websocket.md) · [Benchmarks](#benchmarks)
 
 Goyla is a Go HTTP client built on [fasthttp](https://github.com/valyala/fasthttp).
 Decode just the `data` field of a JSON response or model the entire response
@@ -25,7 +25,7 @@ Goyla v0.6.0 introduced [WebSocket sessions](#websocket-sessions) and
 Requires **Go 1.27.1 or later**. Run this from your Go module directory:
 
 ```sh
-go get github.com/akdilsiz/goyla@v0.7.0
+go get github.com/akdilsiz/goyla@v0.8.0
 ```
 
 ## Make a request
@@ -155,6 +155,64 @@ Use named fields in `Options` literals.
 | Exchange messages, configure queues and handle disconnects | [WebSockets](docs/websocket.md) |
 | Set deadlines, tune the pool, use a proxy or pin a certificate | [Transport and TLS](docs/transport.md) |
 | Choose a format or charset, limit response size or stream records | [Formats and streaming](docs/formats.md) |
+
+## Benchmarks
+
+These are local measurements, not latency guarantees. Each number is the
+median of five runs on Linux amd64, Go 1.27.5, AMD Ryzen 7 PRO 8840HS, with
+`GOMAXPROCS=4`. The client and test server ran in the same process over
+loopback without TLS. Allocations include both sides, not peak memory.
+
+### HTTP, JSON Lines and WebSockets
+
+Selected results, 500 operations per run. The JSONL cases read the same
+1,024 records. The stream uses a dedicated connection and delivers one row
+at a time. The WebSocket echo reuses a connection; a write alone does not
+wait for an echo.
+
+| Operation | µs/op | B/op | allocs/op |
+| --- | ---: | ---: | ---: |
+| HTTP HEAD (`Ping`) | 32.80 | 1,717 | 21 |
+| HTTP GET, default envelope | 42.89 | 2,995 | 38 |
+| HTTP GET, typed response | 39.90 | 2,578 | 28 |
+| JSONL, buffered | 948.18 | 172,075 | 2,124 |
+| JSONL, streaming | 783.05 | 47,380 | 1,149 |
+| WebSocket text echo | 27.94 | 1,110 | 7 |
+| WebSocket binary write, 1 KiB | 9.55 | 63 | 3 |
+
+### HTTP compression
+
+`BenchmarkHTTPCompression` sends prebuilt JSON Lines as binary data over HTTP.
+The server echoes the encoded bytes. Each operation includes one client encode,
+one client decode and a byte-for-byte check, but no JSON parsing. Each run uses
+200 operations. Body sizes are for one direction, excluding headers.
+
+| Coding | 16 rows (bytes) | 1,024 rows (bytes) | 1,024 rows (µs/op) | 1,024 rows (allocs/op) |
+| --- | ---: | ---: | ---: | ---: |
+| No compression | 390 | 26,538 | 129.48 | 72 |
+| Gzip | 94 | 2,415 | 361.15 | 87 |
+| Deflate | 82 | 2,403 | 386.04 | 88 |
+| Brotli | 65 | 989 | 394.77 | 91 |
+| Zstandard | 95 | 857 | 260.67 | 86 |
+
+The rows have sequential IDs and repeat the same name. On this workload,
+Zstandard produced the smallest large body, but the uncompressed round trip
+was faster on loopback. Measure with your payloads before choosing a coding.
+See [HTTP compression](docs/formats.md#http-compression) for configuration.
+
+### Run locally
+
+From inside a checkout containing the benchmarks, run both groups in the
+[public test module](test/go.mod). Compare runs on the same machine with the
+same Go version, parallelism and payloads.
+
+```sh
+root=$(git rev-parse --show-toplevel) &&
+  cd "$root/test" &&
+  grep -Fxq 'module github.com/akdilsiz/goyla/test' go.mod &&
+  go test -run '^$' -bench '^Benchmark(Client|JSONL|WebSocket|WebSocketWrite|WebSocketQueue)$' -benchmem -benchtime=500x -count=5 . &&
+  go test -run '^$' -bench '^BenchmarkHTTPCompression$' -benchmem -benchtime=200x -count=5 .
+```
 
 ## Logging
 
