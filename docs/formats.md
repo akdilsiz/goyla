@@ -14,10 +14,67 @@ conversion.
 | `FormatJSONL` | `application/x-ndjson`, encode a slice or array one element per line | `application/x-ndjson`, a slice such as `[]Event` |
 | `FormatBinary` | `application/octet-stream`, raw `[]byte` | `application/octet-stream`, `[]byte` |
 
-`nil` means no body. A `[]byte` body is already encoded and is sent unchanged.
+`nil` means no body. A `[]byte` body skips serialization and charset conversion.
+HTTP compression, if enabled, still applies to these bytes.
 For JSONL, raw lines are validated before dispatch. `JSON()` and `Binary()`
 set headers only. To select codecs, use the `RequestFormat` and
 `ResponseFormat` fields in a named `Options` literal.
+
+## HTTP compression
+
+HTTP compression is opt-in in v0.8.0. Configure each direction independently.
+For example, to send gzip and accept four response codings:
+
+```go
+opts := goyla.Options{
+	RequestFormat:      goyla.FormatJSON,
+	RequestCompression: goyla.CompressionGzip,
+	AcceptCompression: []goyla.Compression{
+		goyla.CompressionZstd,
+		goyla.CompressionBrotli,
+		goyla.CompressionGzip,
+		goyla.CompressionDeflate,
+	},
+	MaxResponseBytes: 8 << 20,
+}
+client, err := goyla.NewClientWithOptions(ctx, logger, false, baseURL, opts)
+if err != nil {
+	return err
+}
+resp, status, err := client.Post("/users", map[string]string{"name": "Bilge"})
+```
+
+| Option value | HTTP coding |
+| --- | --- |
+| `CompressionGzip` | `gzip` |
+| `CompressionDeflate` | `deflate` (zlib wrapper, not raw DEFLATE) |
+| `CompressionBrotli` | `br` |
+| `CompressionZstd` | `zstd` |
+
+- `RequestCompression` compresses a nonempty body after serialization and
+  charset conversion. It sets `Content-Encoding` once before transport retries.
+  Choose a coding the endpoint supports. A rejected request is not retried
+  uncompressed. Do not pre-compress bytes when using this option.
+- `AcceptCompression` sets `Accept-Encoding` in list order without quality
+  weights. The server selects one coding or sends plain bytes. The constructor
+  rejects unknown or repeated selections and snapshots the list for copies.
+  Do not also set a header managed by the selected option. With both options
+  disabled, Goyla leaves manual headers and payloads alone.
+- For an opted-in response, `MaxResponseBytes` limits both the encoded body
+  and the decompressed bytes before charset conversion. Zero selects 16 MiB,
+  including for the default JSON model. This is not a process memory limit.
+  A codec may need extra working memory. Request bodies are buffered.
+- A coding outside the advertised set or a comma-separated stack is an error.
+  Goyla uses the `Content-Encoding` value exposed by the HTTP transport. It
+  does not guess from the body. `StreamJSONL` decodes incrementally and checks
+  record limits after decompression. A callback may already have processed
+  rows when a later checksum or decoding error occurs.
+
+![HTTP compression and byte limits](diagrams/http-compression.svg)
+
+[Open diagram](diagrams/http-compression.svg) ·
+[Graphviz source](diagrams/http-compression.dot) ·
+[Local benchmarks](../README.md#http-compression)
 
 ## Character encodings
 
@@ -64,7 +121,8 @@ to get a configured copy and an error. Pass an empty string to reset the selecte
   `ResponseCharset` must agree with it. JSON and XML also recognize Unicode
   byte order marks (BOMs). XML may declare its encoding in the prolog.
 - JSONL reads the original bytes up to LF or CRLF before decoding each record.
-  Both size limits count wire bytes, not the length of the resulting Go string.
+  Record limits count bytes after HTTP decompression but before conversion
+  to a Go string.
   An invalid record stops the stream; preceding callbacks are not rolled back.
 - Do not set charsets on `FormatBinary`. Incoming binary replies stay byte-for-byte
   identical even when a server advertises a charset.
@@ -153,7 +211,8 @@ the full response, not to each record. Increase it for long-lived feeds.
 
 - With `MaxResponseBytes` set to zero, explicit response formats and streams
   have a 16 MiB limit, including line delimiters. `FormatDefault` has no
-  response size limit in this case. Set a positive value to limit all formats.
+  such cap unless `AcceptCompression` is enabled. Set a positive value to
+  limit all formats.
 - `MaxJSONLLineBytes` defaults to 1 MiB per record, excluding LF or CRLF.
   It applies to both JSONL requests and responses. Negative limits are errors.
 - One JSON value per line is required (UTF-8 by default). An empty line is

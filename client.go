@@ -137,8 +137,12 @@ func (r *client[T]) do(req *fasthttp.Request, resp *fasthttp.Response) error {
 		return err
 	}
 
+	if err := r.formats.prepareCompression(req); err != nil {
+		return err
+	}
+
 	// Read explicitly bounded replies from the wire rather than after buffering.
-	if r.formats.response != FormatDefault || r.formats.maxBytes > 0 {
+	if r.formats.response != FormatDefault || r.formats.maxBytes > 0 || r.formats.acceptEncoding != "" {
 		resp.StreamBody = true
 	}
 

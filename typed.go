@@ -134,6 +134,9 @@ func NewClientWithResponse[T any, L Logger](ctx context.Context, lgr L, verbose 
 	if err := validateFormats[T](f); err != nil {
 		return nil, err
 	}
+	if err := f.configureCompression(opts); err != nil {
+		return nil, err
+	}
 
 	u, err := url.Parse(apiURL)
 	if err != nil {
