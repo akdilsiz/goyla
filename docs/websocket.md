@@ -80,13 +80,54 @@ The destination slice is replaced only on success.
 - `Options.MaxResponseBytes` bounds each message in either direction (16 MiB
   by default). `Options.MaxJSONLLineBytes` bounds each JSON Lines record
   (1 MiB by default). These are wire limits, not memory allocation limits.
-- Use one application reader. Drain messages promptly: there is one buffered
-  incoming slot. A stalled reader can end the session. Writes are serialized;
-  the handoff and the socket write each use `Options.WriteTimeout`. A write
-  can wait for a reconnect. Success does not confirm application delivery.
+- Use one application reader and drain messages promptly. Goyla serializes
+  writes. [Queue limits](#queue-limits) apply to the session, not to a single
+  connection attempt.
 - Cancel either context or call `Close` to stop. Explicit close attempts a
   normal close frame and waits for the local reader to exit, not for a peer
   acknowledgement. Repeated calls are safe.
+
+## Queue limits
+
+By default, Goyla buffers one unread message and hands each write directly to
+its single writer. To absorb short bursts, pass named options when dialing.
+For example, replace the dial in `Echo` with:
+
+```go
+ws, err := goyla.DialWebSocket(ctx, client, "/events", goyla.WebSocketOptions{
+	IncomingQueueSize: 8,
+	OutgoingQueueSize: 4,
+	MaxQueuedBytes:    8 << 20, // 8 MiB shared by both directions
+})
+```
+
+| Field | Zero value | Positive value |
+| --- | --- | --- |
+| `IncomingQueueSize` | One slot | Maximum number of complete unread messages |
+| `OutgoingQueueSize` | No outgoing buffer | Maximum number of writes queued for pickup |
+| `MaxQueuedBytes` | Larger of 32 MiB and the configured message limit | Combined payload bytes of unread messages and queued writes |
+
+Both queue sizes accept 0 through 65,536. A negative byte budget is invalid.
+Goyla rejects invalid settings before dialing. Each message must fit both
+`Options.MaxResponseBytes` and the queue budget, even with direct handoff.
+In the example, one 8 MiB message can use the entire budget. The budget does
+not cover in-flight I/O, queue metadata or buffers held by callers waiting
+for admission. Limit concurrent callers separately.
+
+- **Reading:** delivery waits for both a free slot and enough bytes. If it
+  cannot proceed within `PongTimeout`, the session ends with a stalled-reader
+  error. Reading a message frees its budget even if its type is wrong.
+- **Writing:** buffered writes enter a FIFO. Order is determined by admission,
+  not by which goroutine calls first. `Options.WriteTimeout` covers waiting for
+  space and writer pickup together, including time spent reconnecting. A write
+  that expires before pickup returns `os.ErrDeadlineExceeded` and is not sent.
+- **After pickup:** the writer releases the queue budget and uses a separate
+  `Options.WriteTimeout` for socket I/O. The caller waits for the result, not
+  just a place in the queue. Do not reuse the input buffer before the call
+  returns. Success means a local write, not a peer acknowledgement.
+- **Shutdown:** `Close`, cancellation or a terminal error wakes blocked and
+  queued writers. Reads can drain already buffered messages before returning
+  the terminal error.
 
 ## Reconnection and delivery
 
@@ -124,10 +165,9 @@ session: there is no fixed attempt count.
 
 A read may wait through a reconnect. Complete messages already received are
 delivered in order. Data lost during a disconnect cannot be recovered by the
-transport. Writes waiting for a connection can proceed after recovery. A
-write that times out before handoff is discarded. Once a write has started,
-its delivery may be uncertain even if it returns an error. Goyla never replays
-that write. Concurrent writers have no guaranteed ordering.
+transport. Pending writes can proceed after recovery if their handoff deadline
+has not expired. Once a write has started, its delivery may be uncertain even
+if it returns an error. Goyla never replays that write.
 
 Reconnection does not restore application subscriptions. If your protocol
 requires login, resubscription or a replay cursor on each connection, leave

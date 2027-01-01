@@ -8,25 +8,23 @@
 
 [Requests and responses](docs/requests.md) ·
 [Formats and streaming](docs/formats.md) ·
-[Transport and TLS](docs/transport.md)
+[Transport and TLS](docs/transport.md) ·
+[WebSockets](docs/websocket.md)
 
-Goyla is an HTTP client for Go built on
-[fasthttp](https://github.com/valyala/fasthttp).
-Decode the `data` field of a JSON response or model the entire response with
-Go generics. You can also send and receive XML, JSON Lines and binary data,
-or process JSON Lines one record at a time.
+Goyla is a Go HTTP client built on [fasthttp](https://github.com/valyala/fasthttp).
+Decode just the `data` field of a JSON response or model the entire response
+with Go generics. Send and receive XML, JSON Lines and binary data, or stream
+JSON Lines one record at a time.
+
+The [v0.6.0 preview](#v060-preview) adds WebSocket sessions and HTTP `QUERY`.
+Neither API is available in v0.5.0.
 
 ## Install
 
-Use the command below once v0.5.0 is published. For v0.4.1 or earlier, see
-[Upgrading to Goyla](#upgrading-to-goyla) before changing your imports.
-
-Requires **Go 1.27.1 or later**. Set `APP_DIR` to the directory containing your
-application's `go.mod`.
+Requires **Go 1.27.1 or later**. Run this from your Go module directory:
 
 ```sh
-cd "${APP_DIR:?Set APP_DIR to your Go module directory}" &&
-  test -f go.mod && go get github.com/akdilsiz/goyla@v0.5.0
+go get github.com/akdilsiz/goyla@v0.5.0
 ```
 
 ## Make a request
@@ -94,29 +92,50 @@ concurrent request. Copies share the connection pool but have independent
 headers. For a bare object, an array or a different response envelope, use
 `NewClientWithResponse[T]` to decode the entire body into `T`.
 
-## Upgrading to Goyla
+## v0.6.0 preview
 
-Starting with v0.5.0, the module path is `github.com/akdilsiz/goyla` and the
-package name is `goyla`. Applications staying on v0.4.1 can keep their
-existing dependency and imports.
+### WebSocket sessions
 
-1. Replace `github.com/akdilsiz/go-http-client` with
-   `github.com/akdilsiz/goyla` in your imports. Use `goyla.NewClient` instead
-   of `http_client.NewClient`, or keep the old selector with an import alias:
+Use `goyla.DialWebSocket(ctx, client, "/events", opts)` with a client created
+by Goyla. An HTTPS base URL opens WSS; HTTP opens WS. The session uses the
+client's proxy route, TLS settings and certificate pins. Cancel either context
+or call `Close` to stop the session.
 
-   ```go
-   import http_client "github.com/akdilsiz/goyla"
-   ```
+Choose text, binary, JSON, JSON Lines, XML or MessagePack for each message.
+For example, `WriteJSON` sends one JSON value and `ReadJSON` decodes a whole
+message, not the `data` field of an HTTP response. See the
+[JSON echo example](docs/websocket.md#exchange-a-message).
 
-2. Update all packages that exchange Goyla types together. An alias changes
-   the local name, not type identity: `Response` and `Options` from the old
-   module are distinct from those in the new module.
-3. Use the [install command](#install) for the new module, tidy your
-   application's dependencies and run its tests. Check any local `replace`
-   directives that still refer to the old module.
+Use one reader and drain messages promptly. Writes are serialized. To absorb
+short bursts, set these named fields in `goyla.WebSocketOptions`:
 
-The `Client` and `User-Agent` headers and the `WithIN` logger scope keep the
-`go-http-client` name for compatibility. The version changes to `0.5.0`.
+| Field | Zero value | What it limits |
+| --- | --- | --- |
+| `IncomingQueueSize` | 1 message | Complete messages waiting to be read |
+| `OutgoingQueueSize` | Direct handoff, no buffer | Writes waiting for the writer, in admission order |
+| `MaxQueuedBytes` | The larger of 32 MiB and the message limit | Queued payload bytes shared by both directions |
+
+Each queue size accepts 0 through 65,536. The byte budget must be nonnegative.
+Each message must fit both the byte budget and `Options.MaxResponseBytes`
+(16 MiB by default). The budget is not a total memory limit: it excludes
+in-flight I/O and payloads waiting for admission.
+
+`Options.WriteTimeout` covers admission and pickup together. A write that
+expires before pickup is discarded. Once the writer takes it, the caller
+waits for the socket write result, which has its own timeout. Success is not
+an acknowledgement from the peer.
+
+`AutoReconnect` is off by default. Enabling it retries transient disconnects,
+not the initial dial. Pending writes can proceed after recovery. Goyla does
+not replay writes that have started or restore subscriptions. See
+[reconnection and delivery](docs/websocket.md#reconnection-and-delivery).
+
+### HTTP QUERY
+
+Use `client.Query(path, body)` for a read-only request with a body when the
+server supports `QUERY`. Set a valid `Content-Type` for the query language.
+For JSON, see the [typed query example](docs/requests.md#send-an-http-query).
+Goyla does not substitute GET or POST.
 
 ## Health checks and proxies
 
@@ -126,15 +145,15 @@ The `Client` and `User-Agent` headers and the `WithIN` logger scope keep the
 - Configure an HTTP, HTTPS, SOCKS5 or SOCKS5H proxy with `Options.Proxy` or
   `WithProxyOptions`. Environment-based proxy selection is opt-in.
 
-If you are upgrading from before v0.4.0, add `Ping(path any) (*T, int, error)`
-to custom `TypedClient[T]` implementations and mocks. Use named fields in
-`Options` literals.
+Use named fields in `Options` literals.
 
 ## Guides
 
 | Task | Guide |
 | --- | --- |
 | Send JSON or bytes, add headers, interpret errors and empty bodies | [Requests and responses](docs/requests.md) |
+| Send a read-only query with a body (v0.6.0 preview) | [HTTP QUERY](docs/requests.md#send-an-http-query) |
+| Exchange messages and handle disconnects (v0.6.0 preview) | [WebSockets](docs/websocket.md) |
 | Set deadlines, tune the pool, use a proxy or pin a certificate | [Transport and TLS](docs/transport.md) |
 | Choose a format or charset, limit response size or stream records | [Formats and streaming](docs/formats.md) |
 
@@ -144,6 +163,11 @@ Verbose mode reports the method, status and buffered response size through
 `Logger.Info`. It does not print response bodies to standard error. Filter
 returned errors before logging them: they can contain sensitive details.
 See [transport diagnostics](docs/transport.md#logger-and-verbose-output).
+
+## Contributing and security
+
+See [Contributing](CONTRIBUTING.md) for bug reports and pull requests.
+[Report suspected vulnerabilities privately](SECURITY.md), not in public issues.
 
 ## License
 

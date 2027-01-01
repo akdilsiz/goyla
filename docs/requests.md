@@ -17,7 +17,7 @@ REST does not prescribe a JSON schema. Choose the model that matches the API:
 | --- | --- |
 | An envelope with `success`, `data` and optional metadata | Use `NewClient` or `NewClientWithOptions`. Both return a `Client` whose methods return `*Response`. |
 | The same envelope with a known `data` type | Use `client.Copy().WithCustomResponse(&user)` to decode only `data` into `user`. |
-| A different envelope, a bare resource or a top-level array | Use `NewClientWithResponse[T]` to model the [whole response](#use-a-custom-response-model) (since `v0.2.0`). |
+| A different envelope, a bare resource or a top-level array | Use `NewClientWithResponse[T]` to model the [whole response](#use-a-custom-response-model). |
 
 For example, a successful create request might return HTTP 201 with this body:
 
@@ -76,9 +76,7 @@ for each request and validate the fields your application requires.
 
 ## Use a custom response model
 
-`NewClientWithResponse` requires `v0.2.0` or later.
-
-Suppose an existing API returns `{"result":{"id":42,"name":"Hakan"},"cursor":"next"}`.
+Suppose an API returns `{"result":{"id":42,"name":"Hakan"},"cursor":"next"}`.
 The resource lives under `result`, and `cursor` belongs to the outer object.
 Select the whole model once when creating the client. Use the `User` type
 above and the logger from the [quickstart](../README.md).
@@ -165,10 +163,6 @@ query formats or cache results. A retryable connection failure may resend the
 body; timeouts and HTTP error statuses do not trigger replay. If you cache
 results yourself, include the query body and its metadata in your cache key.
 
-**Upgrading to v0.6.0:** external implementations and mocks of `TypedClient[T]`
-(including `Client`) must add `Query(path string, body any) (*T, int, error)`.
-Clients returned by Goyla's constructors already implement it.
-
 ## Check an endpoint with HEAD
 
 `Ping` uses HTTP HEAD. Pass `nil` to check the configured base URL as-is,
@@ -211,11 +205,12 @@ failure returns `nil, -1, err`.
   itself is not cloned. Use a separate copy and pointer for each request.
 - `AddRequestHeader` replaces a value; `RemoveRequestHeader` deletes it.
   `JSON` and `Binary` accept an optional header map. Only the first map is used.
-- `Auth(token, secret)` sets `x-api-token` and `x-api-secret`, not a Bearer
-  header. `OTC(session)` sets `x-otc-session`. Use HTTPS and attach credentials
-  to a request copy, not a base shared across users.
-- `WithCustomName("catalog")` sets `Client` to `go-http-client/catalog/0.6.0`.
-  `User-Agent` also includes the operating system and architecture.
+- For request-specific headers, use a copy, for example
+  `client.Copy().AddRequestHeader("X-Request-ID", requestID)`. Send credentials
+  only over HTTPS and never set them on a shared base client.
+- `WithCustomName("catalog")` sets `Client` to `go-http-client/catalog/<version>`,
+  where `<version>` is `goyla.Version`. `User-Agent` also includes the operating
+  system and architecture.
 
 ## Binary requests and MessagePack
 
