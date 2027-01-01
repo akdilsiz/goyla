@@ -16,10 +16,12 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+// TestRest_CopyHeadersIsolated checks that a copy cannot change the base headers.
 func TestRest_CopyHeadersIsolated(t *testing.T) {
-	var got string
+	const copyHeader = "X-Copy-Only"
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got = r.Header.Get("x-api-token")
+		assert.NotContains(t, r.Header, copyHeader)
 		_, _ = w.Write([]byte(`{"success":true}`))
 	}))
 	defer srv.Close()
@@ -27,12 +29,11 @@ func TestRest_CopyHeadersIsolated(t *testing.T) {
 	base, err := goyla.NewClient(t.Context(), testLogger{}, false, srv.URL)
 	assert.Nil(t, err)
 
-	base.Copy().Auth("copy-token", "secret")
+	base.Copy().AddRequestHeader(copyHeader, "copy")
 
 	_, status, err := base.Get("/")
 	assert.Nil(t, err)
 	assert.Equal(t, http.StatusOK, status)
-	assert.Equal(t, "", got)
 }
 
 func TestRest_NonBytesBodyReturnsError(t *testing.T) {

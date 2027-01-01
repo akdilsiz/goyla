@@ -321,27 +321,11 @@ func (r *client[T]) Copy() TypedClient[T] {
 	return r.copy()
 }
 
-func (r *client[T]) OTC(session string) TypedClient[T] {
-	r.mut.Lock()
-	r.headers.Set("x-otc-session", session)
-	r.mut.Unlock()
-	return r
-}
-
 func (r *client[T]) TFA(tfaIdentifier, tfaCode string) TypedClient[T] {
 	r.mut.Lock()
 	r.headers.Set("x-tfaidentifier", tfaIdentifier)
 	r.headers.Set("x-tfacode", tfaCode)
 	r.mut.Unlock()
-	return r
-}
-
-func (r *client[T]) Auth(token, secret string) TypedClient[T] {
-	r.mut.Lock()
-	r.headers.Set("x-api-token", token)
-	r.headers.Set("x-api-secret", secret)
-	r.mut.Unlock()
-
 	return r
 }
 
