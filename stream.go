@@ -67,11 +67,15 @@ func StreamJSONL[E, T any](ctx context.Context, c TypedClient[T], path string, y
 	if err != nil {
 		return err
 	}
-	limit := stream.formats.responseLimit()
-	if resp.Header.ContentLength() > limit {
-		return fasthttp.ErrBodyTooLarge
+	reader, err := stream.formats.responseReader(resp)
+	if err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return cause
+		}
+		return err
 	}
-	err = readJSONL(resp.BodyStream(), limit, stream.formats.lineLimit(), cs, func(line []byte) error {
+	limit := stream.formats.responseLimit()
+	err = readJSONL(reader, limit, stream.formats.lineLimit(), cs, func(line []byte) error {
 		if cause := context.Cause(ctx); cause != nil {
 			return cause
 		}
@@ -84,6 +88,9 @@ func StreamJSONL[E, T any](ctx context.Context, c TypedClient[T], path string, y
 		}
 		return yield(item)
 	})
+	if closeErr := reader.Close(); err == nil {
+		err = closeErr
+	}
 	if cause := context.Cause(ctx); cause != nil {
 		return cause
 	}
