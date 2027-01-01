@@ -3,6 +3,7 @@ package test
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"net"
@@ -186,6 +187,39 @@ func TestWebSocketTLSProxy(t *testing.T) {
 	assert.Equal(t, int32(3), tunnels.Load())
 	assert.Equal(t, int64(3), stats.ProxyOpened())
 	assert.Equal(t, stats.ProxyOpened(), stats.ProxyClosed())
+}
+
+// TestWebSocketProxyTrustRestore verifies that a failed trust update resumes
+// hostname checks inside the tunnel before any WebSocket upgrade is sent.
+func TestWebSocketProxyTrustRestore(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var hits atomic.Int32
+	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(target.Close)
+	// The test certificate covers the loopback IP, not the DNS name.
+	require.Error(t, target.Certificate().VerifyHostname("localhost"))
+	endpoint := strings.Replace(target.URL, "127.0.0.1", "localhost", 1)
+	proxy, tunnels := startConnectProxy(t)
+	client, err := goyla.NewClient(ctx, testLogger{}, false, endpoint)
+	require.NoError(t, err)
+	client, err = client.WithProxy(proxy).WithCertificate(target.Certificate().Raw, true)
+	require.NoError(t, err)
+	_, err = goyla.DialWebSocket(ctx, client, "/", goyla.WebSocketOptions{})
+	require.ErrorContains(t, err, "403")
+	require.Equal(t, int32(1), hits.Load())
+
+	updated, err := client.WithCertificate([]byte("invalid DER"), false)
+	require.Error(t, err)
+	require.Nil(t, updated)
+	_, err = goyla.DialWebSocket(ctx, client, "/", goyla.WebSocketOptions{})
+	var mismatch x509.HostnameError
+	require.ErrorAs(t, err, &mismatch)
+	assert.Equal(t, int32(2), tunnels.Load())
+	assert.Equal(t, int32(1), hits.Load())
 }
 
 // TestWebSocketValidation checks invalid input and that a rejected proxy
