@@ -1,9 +1,14 @@
 # Goyla
 
+[![CircleCI](https://circleci.com/gh/akdilsiz/goyla/tree/main.svg?style=shield)](https://circleci.com/gh/akdilsiz/goyla/?branch=main)
+[![Coverage Status](https://coveralls.io/repos/github/akdilsiz/goyla/badge.svg?branch=main)](https://coveralls.io/github/akdilsiz/goyla?branch=main)
+[![Go Reference](https://pkg.go.dev/badge/github.com/akdilsiz/goyla.svg)](https://pkg.go.dev/github.com/akdilsiz/goyla)
+[![Go 1.27.1 or later](https://img.shields.io/badge/Go-1.27.1%2B-00ADD8?logo=go&logoColor=white)](go.mod)
+[![License: Unlicense](https://img.shields.io/badge/license-Unlicense-blue)](LICENSE)
+
 [Requests and responses](docs/requests.md) ·
 [Formats and streaming](docs/formats.md) ·
-[Transport and TLS](docs/transport.md) ·
-[Go reference](https://pkg.go.dev/github.com/akdilsiz/goyla)
+[Transport and TLS](docs/transport.md)
 
 Goyla is an HTTP client for Go built on
 [fasthttp](https://github.com/valyala/fasthttp).
