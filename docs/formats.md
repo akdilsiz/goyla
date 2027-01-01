@@ -31,11 +31,11 @@ only when a peer requires them. A charset maps text to bytes; it is not HTTP
 `Content-Encoding` compression.
 
 ```go
-client, err := httpclient.NewClientWithResponse[Book](ctx, logger, false, baseURL,
-    httpclient.Options{
-        RequestFormat:   httpclient.FormatJSON,
+client, err := goyla.NewClientWithResponse[Book](ctx, logger, false, baseURL,
+    goyla.Options{
+        RequestFormat:   goyla.FormatJSON,
         RequestCharset:  "us-ascii",
-        ResponseFormat:  httpclient.FormatXML,
+        ResponseFormat:  goyla.FormatXML,
         ResponseCharset: "Shift_JIS",
     })
 ```
@@ -75,7 +75,7 @@ to get a configured copy and an error. Pass an empty string to reset the selecte
 
 ## Send JSON and read XML
 
-The examples use the `httpclient` import alias from the [quickstart](../README.md).
+The examples use the `goyla` package from the [quickstart](../README.md).
 Given a context, logger and base URL, choose the formats once:
 
 ```go
@@ -85,10 +85,10 @@ type Book struct {
     Title   string   `xml:"title" json:"title"`
 }
 
-client, err := httpclient.NewClientWithResponse[Book](ctx, logger, false, baseURL,
-    httpclient.Options{
-        RequestFormat:  httpclient.FormatJSON,
-        ResponseFormat: httpclient.FormatXML,
+client, err := goyla.NewClientWithResponse[Book](ctx, logger, false, baseURL,
+    goyla.Options{
+        RequestFormat:  goyla.FormatJSON,
+        ResponseFormat: goyla.FormatXML,
     })
 if err != nil {
     return err
@@ -109,7 +109,7 @@ copy and an error. Like `Copy()`, they clear the default `data` destination,
 so bind `WithCustomResponse` **after** selecting formats.
 
 ```go
-xmlClient, err := httpclient.WithFormat(client, httpclient.FormatXML)
+xmlClient, err := goyla.WithFormat(client, goyla.FormatXML)
 if err != nil {
     return err
 }
@@ -130,14 +130,14 @@ its special handling of a nonempty HTTP 401. Empty bodies skip decoding.
 ## Collect records or process them as they arrive
 
 For a finite list, create `NewClientWithResponse[[]Event]` with
-`ResponseFormat: httpclient.FormatJSONL`. `Get` returns `*[]Event` only after
+`ResponseFormat: goyla.FormatJSONL`. `Get` returns `*[]Event` only after
 all lines decode successfully. A single malformed line fails the whole call.
 
 For incremental processing, use any client created by this package. The
 callback's argument is one record, independent of the client's response type.
 
 ```go
-err := httpclient.StreamJSONL[Event](ctx, client, "/events", func(event Event) error {
+err := goyla.StreamJSONL[Event](ctx, client, "/events", func(event Event) error {
     return process(ctx, event)
 })
 ```

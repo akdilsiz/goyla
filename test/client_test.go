@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/akdilsiz/go-http-client"
+	"github.com/akdilsiz/goyla"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -40,15 +40,15 @@ func TestRest_Unauthorized(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	logger := &scopedLogger{}
-	client, err := http_client.NewClient(t.Context(), logger, false, srv.URL)
+	client, err := goyla.NewClient(t.Context(), logger, false, srv.URL)
 	require.NoError(t, err)
 	assert.Equal(t, "go-http-client", logger.name)
-	assert.Equal(t, http_client.Version, logger.version)
+	assert.Equal(t, goyla.Version, logger.version)
 
 	response, status, err := client.Get("/")
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusUnauthorized, status)
-	assert.Equal(t, &http_client.Response{Message: new("unauthorized")}, response)
+	assert.Equal(t, &goyla.Response{Message: new("unauthorized")}, response)
 }
 
 // TestRest_Fingerprint checks pinning in addition to standard TLS verification.
@@ -72,7 +72,7 @@ func TestRest_Fingerprint(t *testing.T) {
 		{"untrusted leaf", pin, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			client, err := http_client.NewClient(t.Context(), testLogger{}, false, srv.URL)
+			client, err := goyla.NewClient(t.Context(), testLogger{}, false, srv.URL)
 			require.NoError(t, err)
 			if tc.trust {
 				client, err = client.WithCertificate(raw, false)
@@ -101,7 +101,7 @@ func TestRest_ClientIdentity(t *testing.T) {
 		{"custom", "example", "go-http-client/example/"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			want := tc.prefix + http_client.Version
+			want := tc.prefix + goyla.Version
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, want, r.Header.Get(clientHeader))
 				assert.Equal(t, want+" ("+runtime.GOOS+";"+runtime.GOARCH+")", r.UserAgent())
@@ -109,7 +109,7 @@ func TestRest_ClientIdentity(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 
-			client, err := http_client.NewClient(t.Context(), testLogger{}, false, srv.URL)
+			client, err := goyla.NewClient(t.Context(), testLogger{}, false, srv.URL)
 			require.NoError(t, err)
 			if tc.customName != "" {
 				client = client.WithCustomName(tc.customName)
@@ -140,7 +140,7 @@ func TestPing(t *testing.T) {
 				w.WriteHeader(status)
 			}))
 			t.Cleanup(srv.Close)
-			base, err := http_client.NewClientWithResponse[userResponse](t.Context(), testLogger{}, false, srv.URL+"/api", http_client.Options{ResponseFormat: http_client.FormatXML})
+			base, err := goyla.NewClientWithResponse[userResponse](t.Context(), testLogger{}, false, srv.URL+"/api", goyla.Options{ResponseFormat: goyla.FormatXML})
 			require.NoError(t, err)
 			got, code, err := base.Copy().AddRequestHeader(probeHeader, "ready").Ping("/health?probe=1")
 			require.NoError(t, err)
@@ -166,7 +166,7 @@ func TestPingOptionalPath(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	c, err := http_client.NewClient(t.Context(), testLogger{}, false, srv.URL+"/api")
+	c, err := goyla.NewClient(t.Context(), testLogger{}, false, srv.URL+"/api")
 	require.NoError(t, err)
 	var missing *string
 	for _, tc := range []struct {
@@ -184,7 +184,7 @@ func TestPingOptionalPath(t *testing.T) {
 			resp, status, err := c.Ping(tc.path)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, status)
-			assert.Equal(t, &http_client.Response{}, resp)
+			assert.Equal(t, &goyla.Response{}, resp)
 		})
 	}
 

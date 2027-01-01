@@ -1,5 +1,8 @@
 version: 2.1
 
+orbs:
+  coveralls: coveralls/coveralls@2.2.6
+
 jobs:
   verify:
     docker:
@@ -16,8 +19,8 @@ jobs:
             set -euo pipefail
             go version
             git rev-parse --show-object-format
-            grep -Fxq 'module github.com/akdilsiz/go-http-client' go.mod
-            grep -Fxq 'module github.com/akdilsiz/go-http-client/test' test/go.mod
+            grep -Fxq 'module github.com/akdilsiz/goyla' go.mod
+            grep -Fxq 'module github.com/akdilsiz/goyla/test' test/go.mod
             unformatted=$(gofmt -l .)
             if [ -n "$unformatted" ]; then
               printf 'Run gofmt on:\n%s\n' "$unformatted"
@@ -99,8 +102,34 @@ jobs:
       - store_artifacts:
           path: artifacts
           destination: go-quality
+      - persist_to_workspace:
+          root: artifacts
+          paths:
+            - coverage.out
+
+  report_coverage:
+    docker:
+      - image: cimg/go:1.27.5
+    steps:
+      - checkout:
+          method: full
+      - attach_workspace:
+          at: artifacts
+      - coveralls/upload:
+          coverage_file: artifacts/coverage.out
+          coverage_format: golang
+          coverage_reporter_version: v0.6.22
+          fail_on_error: true
 
 workflows:
   checks:
     jobs:
       - verify
+      # Restrict this context to Goyla's trusted branches in CircleCI as well.
+      - report_coverage:
+          requires:
+            - verify
+          context: goyla-coveralls
+          filters:
+            branches:
+              only: [main, development]

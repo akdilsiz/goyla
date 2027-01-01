@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/akdilsiz/go-http-client"
+	"github.com/akdilsiz/goyla"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -49,7 +49,7 @@ func TestSOCKSProxy(t *testing.T) {
 				}
 				finished <- serveSOCKS(conn, tc.auth, tc.deny, name, password)
 			}()
-			base, err := http_client.NewClient(t.Context(), testLogger{}, false, "http://localhost:8181")
+			base, err := goyla.NewClient(t.Context(), testLogger{}, false, "http://localhost:8181")
 			require.NoError(t, err)
 			got, status, err := base.Copy().WithProxy(u).Post("/items", nil)
 			if tc.deny {

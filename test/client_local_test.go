@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/akdilsiz/go-http-client"
+	"github.com/akdilsiz/goyla"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -24,7 +24,7 @@ func TestRest_CopyHeadersIsolated(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	base, err := http_client.NewClient(t.Context(), testLogger{}, false, srv.URL)
+	base, err := goyla.NewClient(t.Context(), testLogger{}, false, srv.URL)
 	assert.Nil(t, err)
 
 	base.Copy().Auth("copy-token", "secret")
@@ -36,7 +36,7 @@ func TestRest_CopyHeadersIsolated(t *testing.T) {
 }
 
 func TestRest_NonBytesBodyReturnsError(t *testing.T) {
-	rst, err := http_client.NewClient(t.Context(), testLogger{}, false, "http://127.0.0.1:1")
+	rst, err := goyla.NewClient(t.Context(), testLogger{}, false, "http://127.0.0.1:1")
 	assert.Nil(t, err)
 
 	_, status, err := rst.Post("/", "not bytes")
@@ -50,7 +50,7 @@ func TestRest_FingerprintMismatchRejected(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	rst, err := http_client.NewClient(t.Context(), testLogger{}, false, srv.URL)
+	rst, err := goyla.NewClient(t.Context(), testLogger{}, false, srv.URL)
 	assert.Nil(t, err)
 
 	rst, err = rst.WithCertificate(srv.Certificate().Raw, true)
@@ -64,7 +64,7 @@ func TestRest_CanceledContextFailsFast(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	rst, err := http_client.NewClient(ctx, testLogger{}, false, "http://127.0.0.1:1")
+	rst, err := goyla.NewClient(ctx, testLogger{}, false, "http://127.0.0.1:1")
 	assert.Nil(t, err)
 
 	_, status, err := rst.Get("/")
@@ -78,7 +78,7 @@ func TestRest_CertificateDoesNotLeakToOriginal(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	base, err := http_client.NewClient(t.Context(), testLogger{}, false, srv.URL)
+	base, err := goyla.NewClient(t.Context(), testLogger{}, false, srv.URL)
 	assert.Nil(t, err)
 
 	_, err = base.Copy().WithCertificate(srv.Certificate().Raw, false)
@@ -131,7 +131,7 @@ func startClosingServer(t *testing.T) (string, *atomic.Int32, chan struct{}) {
 func TestRest_StaleConnectionGetRetried(t *testing.T) {
 	addr, accepted, closed := startClosingServer(t)
 
-	rst, err := http_client.NewClient(t.Context(), testLogger{}, false, addr)
+	rst, err := goyla.NewClient(t.Context(), testLogger{}, false, addr)
 	assert.Nil(t, err)
 
 	_, status, err := rst.Get("/")
@@ -149,7 +149,7 @@ func TestRest_StaleConnectionGetRetried(t *testing.T) {
 func TestRest_StaleConnectionPostNotRetried(t *testing.T) {
 	addr, accepted, closed := startClosingServer(t)
 
-	rst, err := http_client.NewClient(t.Context(), testLogger{}, false, addr)
+	rst, err := goyla.NewClient(t.Context(), testLogger{}, false, addr)
 	assert.Nil(t, err)
 
 	_, status, err := rst.Post("/", []byte(`{}`))
@@ -177,23 +177,23 @@ func TestRest_ZeroOptionsMatchNewClient(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 
-	assert.Equal(t, 15*time.Second, http_client.DefaultReadTimeout)
-	assert.Equal(t, 15*time.Second, http_client.DefaultWriteTimeout)
-	assert.Equal(t, 15*time.Second, http_client.DefaultMaxConnWaitTimeout)
-	assert.Equal(t, 15*time.Second, http_client.DefaultMaxConnDuration)
-	assert.Equal(t, 15*time.Second, http_client.DefaultMaxIdleConnDuration)
+	assert.Equal(t, 15*time.Second, goyla.DefaultReadTimeout)
+	assert.Equal(t, 15*time.Second, goyla.DefaultWriteTimeout)
+	assert.Equal(t, 15*time.Second, goyla.DefaultMaxConnWaitTimeout)
+	assert.Equal(t, 15*time.Second, goyla.DefaultMaxConnDuration)
+	assert.Equal(t, 15*time.Second, goyla.DefaultMaxIdleConnDuration)
 
-	plain, err := http_client.NewClient(t.Context(), testLogger{}, false, srv.URL)
+	plain, err := goyla.NewClient(t.Context(), testLogger{}, false, srv.URL)
 	assert.Nil(t, err)
 
-	zero, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, http_client.Options{
+	zero, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, goyla.Options{
 		ReadTimeout:         -time.Second,
 		MaxConnDuration:     -time.Second,
 		MaxIdleConnDuration: -time.Second,
 	})
 	assert.Nil(t, err)
 
-	for _, rst := range []http_client.Client{plain, zero} {
+	for _, rst := range []goyla.Client{plain, zero} {
 		opened.Store(0)
 
 		for i := 0; i < 2; i++ {
@@ -215,7 +215,7 @@ func TestRest_OptionsReadTimeoutApplied(t *testing.T) {
 	defer srv.Close()
 	defer close(release)
 
-	rst, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, http_client.Options{
+	rst, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, goyla.Options{
 		ReadTimeout: 50 * time.Millisecond,
 	})
 	assert.Nil(t, err)
@@ -233,8 +233,8 @@ func TestRest_OptionsMaxConnDurationApplied(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	stats := &http_client.ConnStats{}
-	rst, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, http_client.Options{
+	stats := &goyla.ConnStats{}
+	rst, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, goyla.Options{
 		MaxConnDuration: time.Nanosecond,
 		Stats:           stats,
 	})
@@ -257,8 +257,8 @@ func TestRest_ConnStatsCountsOpenAndClose(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	stats := &http_client.ConnStats{}
-	rst, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, http_client.Options{
+	stats := &goyla.ConnStats{}
+	rst, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, goyla.Options{
 		DialTimeout:  time.Second,
 		TCPKeepAlive: time.Second,
 		Stats:        stats,
@@ -281,7 +281,7 @@ func TestRest_NilStatsWithDialOptions(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	rst, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, http_client.Options{
+	rst, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, goyla.Options{
 		DialTimeout:  time.Second,
 		TCPKeepAlive: time.Second,
 	})
@@ -298,8 +298,8 @@ func TestRest_OptionsSurviveWithCertificate(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	stats := &http_client.ConnStats{}
-	base, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, http_client.Options{Stats: stats})
+	stats := &goyla.ConnStats{}
+	base, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, goyla.Options{Stats: stats})
 	assert.Nil(t, err)
 
 	rst, err := base.Copy().WithCertificate(srv.Certificate().Raw, true)
@@ -375,8 +375,8 @@ func TestRest_OptionsSurviveWithProxy(t *testing.T) {
 
 	proxyURL, tunnels := startConnectProxy(t)
 
-	stats := &http_client.ConnStats{}
-	base, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, http_client.Options{
+	stats := &goyla.ConnStats{}
+	base, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, goyla.Options{
 		DialTimeout: time.Second,
 		Stats:       stats,
 	})
@@ -413,7 +413,7 @@ func startSlowCountingServer(t *testing.T) (string, *atomic.Int32, chan struct{}
 func TestRest_ReadTimeoutGetNotRetried(t *testing.T) {
 	url, requests, _ := startSlowCountingServer(t)
 
-	rst, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, url, http_client.Options{
+	rst, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, url, goyla.Options{
 		ReadTimeout: 100 * time.Millisecond,
 	})
 	assert.Nil(t, err)
@@ -434,7 +434,7 @@ func TestRest_RetryPolicyKeptAfterWithCertificate(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	base, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, http_client.Options{
+	base, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, srv.URL, goyla.Options{
 		ReadTimeout: 100 * time.Millisecond,
 	})
 	assert.Nil(t, err)
@@ -451,7 +451,7 @@ func TestRest_RetryPolicyKeptAfterWithProxy(t *testing.T) {
 	url, requests, _ := startSlowCountingServer(t)
 	proxyURL, _ := startConnectProxy(t)
 
-	base, err := http_client.NewClientWithOptions(t.Context(), testLogger{}, false, url, http_client.Options{
+	base, err := goyla.NewClientWithOptions(t.Context(), testLogger{}, false, url, goyla.Options{
 		ReadTimeout: 100 * time.Millisecond,
 	})
 	assert.Nil(t, err)
@@ -473,7 +473,7 @@ func TestPingClientContextAndProxy(t *testing.T) {
 	proxy, tunnels := startConnectProxy(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	base, err := http_client.NewClient(ctx, testLogger{}, false, srv.URL)
+	base, err := goyla.NewClient(ctx, testLogger{}, false, srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -482,7 +482,7 @@ func TestPingClientContextAndProxy(t *testing.T) {
 		resp, status, err := c.Ping("/health")
 		assert.NoError(t, err)
 		assert.Equal(t, http.StatusNoContent, status)
-		assert.Equal(t, &http_client.Response{}, resp)
+		assert.Equal(t, &goyla.Response{}, resp)
 	}
 	cancel()
 	resp, status, err := c.Ping("/health")
