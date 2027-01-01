@@ -50,3 +50,32 @@ func TestReconnectBackoff(t *testing.T) {
 		}
 	})
 }
+
+// TestSocketWriteReset checks the backing bytes directly, without assuming
+// sync.Pool returns a particular object after a collection.
+func TestSocketWriteReset(t *testing.T) {
+	for _, size := range []int{1, maxPooledWriteBytes, maxPooledWriteBytes + 1} {
+		var w socketWrite
+		w.buf.Write(make([]byte, size))
+		data := w.buf.Bytes()
+		for i := range data {
+			data[i] = 0x7f
+		}
+		capacity := w.buf.Cap()
+		w.reset()
+		if w.buf.Len() != 0 {
+			t.Fatalf("reset(%d): got %d live bytes, want 0", size, w.buf.Len())
+		}
+		for _, v := range data {
+			if v != 0 {
+				t.Fatalf("reset(%d): retained message data", size)
+			}
+		}
+		if capacity > maxPooledWriteBytes {
+			capacity = 0
+		}
+		if w.buf.Cap() != capacity {
+			t.Fatalf("reset(%d): got capacity %d, want %d", size, w.buf.Cap(), capacity)
+		}
+	}
+}
