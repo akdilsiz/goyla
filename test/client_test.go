@@ -22,7 +22,7 @@ func (testLogger) Warn(string, string, ...any)  {}
 func (testLogger) Error(string, string, ...any) {}
 
 type scopedLogger struct {
-	testLogger
+	diagnosticLog
 	name, version string
 }
 
@@ -42,13 +42,15 @@ func TestRest_Unauthorized(t *testing.T) {
 	logger := &scopedLogger{}
 	client, err := goyla.NewClient(t.Context(), logger, false, srv.URL)
 	require.NoError(t, err)
-	assert.Equal(t, "go-http-client", logger.name)
+	assert.Equal(t, "goyla", logger.name)
 	assert.Equal(t, goyla.Version, logger.version)
 
 	response, status, err := client.Get("/")
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusUnauthorized, status)
 	assert.Equal(t, &goyla.Response{Message: new("unauthorized")}, response)
+	require.Len(t, logger.lines, 1)
+	assert.Regexp(t, `^goyla response `, logger.lines[0])
 }
 
 // TestRest_Fingerprint checks pinning in addition to standard TLS verification.
@@ -91,14 +93,14 @@ func TestRest_Fingerprint(t *testing.T) {
 	}
 }
 
-// TestRest_ClientIdentity checks the headers received on the wire in both modes.
+// TestRest_ClientIdentity checks both headers and the stable log service name.
 func TestRest_ClientIdentity(t *testing.T) {
 	const clientHeader = "Client"
 	for _, tc := range []struct {
 		name, customName, prefix string
 	}{
-		{"default", "", "go-http-client/"},
-		{"custom", "example", "go-http-client/example/"},
+		{"default", "", "goyla/"},
+		{"custom", "example", "goyla/example/"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			want := tc.prefix + goyla.Version
@@ -109,7 +111,8 @@ func TestRest_ClientIdentity(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 
-			client, err := goyla.NewClient(t.Context(), testLogger{}, false, srv.URL)
+			logger := &diagnosticLog{}
+			client, err := goyla.NewClient(t.Context(), logger, true, srv.URL)
 			require.NoError(t, err)
 			if tc.customName != "" {
 				client = client.WithCustomName(tc.customName)
@@ -118,6 +121,9 @@ func TestRest_ClientIdentity(t *testing.T) {
 			_, status, err := client.Get("/")
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusNoContent, status)
+			require.Len(t, logger.lines, 2)
+			assert.Regexp(t, `^goyla RoundTrip `, logger.lines[0])
+			assert.Regexp(t, `^goyla response `, logger.lines[1])
 		})
 	}
 }

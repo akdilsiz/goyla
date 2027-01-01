@@ -2,9 +2,9 @@
 
 [Requests and responses](requests.md) · [Transport and TLS](transport.md)
 
-In v0.3.0, request encoding and response decoding are independent. For example,
-a service can accept a JSON request and return an XML document. Charset
-conversion uses `golang.org/x/text`.
+Choose the request and response formats independently. For example, you can
+send JSON and receive XML. Goyla uses `golang.org/x/text` for charset
+conversion.
 
 | Format | Request (`Content-Type`) | Response (`Accept` and model `T`) |
 | --- | --- | --- |
@@ -16,12 +16,8 @@ conversion uses `golang.org/x/text`.
 
 `nil` means no body. A `[]byte` body is already encoded and is sent unchanged.
 For JSONL, raw lines are validated before dispatch. `JSON()` and `Binary()`
-remain header-only methods; do not use them to switch encoders.
-
-Use named fields in `Options` literals. Code using a positional literal must
-switch to named fields because the struct now has additional fields. The
-`TypedClient` interface adds `Ping(path any) (*T, int, error)` in v0.4.0.
-External implementations and mocks must implement it too.
+set headers only. To select codecs, use the `RequestFormat` and
+`ResponseFormat` fields in a named `Options` literal.
 
 ## Character encodings
 
@@ -155,9 +151,9 @@ the full response, not to each record. Increase it for long-lived feeds.
 
 ## Limits and record boundaries
 
-- `MaxResponseBytes` defaults to 16 MiB for explicit response formats and
-  streaming, including line delimiters. A positive value also bounds default
-  JSON. The legacy default has no new cap when this field is zero.
+- With `MaxResponseBytes` set to zero, explicit response formats and streams
+  have a 16 MiB limit, including line delimiters. `FormatDefault` has no
+  response size limit in this case. Set a positive value to limit all formats.
 - `MaxJSONLLineBytes` defaults to 1 MiB per record, excluding LF or CRLF.
   It applies to both JSONL requests and responses. Negative limits are errors.
 - One JSON value per line is required (UTF-8 by default). An empty line is

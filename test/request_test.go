@@ -58,7 +58,11 @@ func TestRequestHeaders(t *testing.T) {
 	require.NoError(t, err)
 	base.JSON(map[string]string{modeHeader: "base"})
 	c := base.Copy().Binary(map[string]string{modeHeader: "copy"}).RemoveRequestHeader(modeHeader)
-	resp, status, err := c.OTC("example-session").Auth("example-token", "example-secret").Post("/binary", payload)
+	c.AddRequestHeader(sessionHeader, "example-session").
+		AddRequestHeader(tokenHeader, "example-token").
+		AddRequestHeader(secretHeader, "example-secret")
+
+	resp, status, err := c.Post("/binary", payload)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, status)
 	assert.True(t, resp.GetSuccess())

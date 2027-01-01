@@ -26,6 +26,7 @@ type socketWrite struct {
 	buf    bytes.Buffer
 	result chan error
 	timer  *time.Timer
+	entry  queuedWrite
 }
 
 var socketWrites sync.Pool
@@ -63,12 +64,20 @@ func (s *WebSocket) write(w *socketWrite, kind int, data []byte) error {
 	if kind == websocket.TextMessage && !utf8.Valid(data) {
 		return errors.New("goyla: invalid WebSocket UTF-8")
 	}
+	var deadline time.Time
+	if s.options.OutgoingQueueSize > 0 {
+		deadline = time.Now().Add(s.writeTimeout)
+	}
 	if w.timer == nil {
 		w.timer = time.NewTimer(s.writeTimeout)
 	} else {
 		w.timer.Reset(s.writeTimeout)
 	}
 	msg := socketMessage{kind: kind, data: data, result: w.result}
+	if s.options.OutgoingQueueSize > 0 {
+		defer w.timer.Stop()
+		return s.enqueueWrite(&w.entry, msg, deadline, w.timer.C)
+	}
 	select {
 	case <-s.ctx.Done():
 		w.timer.Stop()
@@ -88,6 +97,9 @@ func (s *WebSocket) read(kind int) ([]byte, error) {
 	if !ok {
 		return nil, context.Cause(s.ctx)
 	}
+	s.queue.mu.Lock()
+	s.queue.releaseBytes(len(msg.data))
+	s.queue.mu.Unlock()
 	if msg.kind != kind {
 		return nil, errors.New("goyla: unexpected WebSocket message type")
 	}

@@ -19,7 +19,7 @@ func (r *transport) RoundTrip(hc *fasthttp.HostClient, req *fasthttp.Request, re
 		return retry, err
 	}
 	if r.verbose && !resp.StreamBody {
-		r.logger.Info("http_client", "RoundTrip", fmt.Sprintf("%s status=%d bytes=%d",
+		r.logger.Info(clientName, "RoundTrip", fmt.Sprintf("%s status=%d bytes=%d",
 			req.Header.Method(), resp.StatusCode(), len(resp.Body())))
 	}
 	return retry, nil
