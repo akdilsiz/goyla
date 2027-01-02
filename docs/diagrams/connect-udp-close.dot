@@ -1,0 +1,27 @@
+// Source: connect-udp-close.dot. Guide: ../transport.md#how-a-connect-udp-tunnel-closes.
+digraph ConnectUDPClose {
+  graph [bgcolor="#f8fafc", pad=0.24, nodesep=0.36, ranksep=0.34, labelloc=t,
+         label="CONNECT-UDP  /  Closing an established tunnel\n ", fontname="DejaVu Sans Bold", fontsize=15, fontcolor="#102d47"];
+  node [shape=box, style="rounded,filled", margin="0.14,0.10", color="#94a9c0", fillcolor="white",
+        fontcolor="#102d47", fontname="DejaVu Sans", fontsize=11];
+  edge [color="#536d84", fontcolor="#334e68", fontname="DejaVu Sans", fontsize=10, arrowsize=0.7];
+  event [label="Which lifetime ended?", fillcolor="#163956", fontcolor="white", color="#163956"];
+  keep [label="Stop only that stream\nKeep siblings active", fillcolor="#d7f5e9", color="#21846c"];
+  local [label="Inner QUIC ends  ·  Closed()\nLocal H3_NO_ERROR?", fillcolor="#e0edff", color="#5281be"];
+  abort [label="No drain\nInterrupt blocked writes", fillcolor="#ffe5de", color="#c97159"];
+  capsule [label="Finish the send stream\nafter the last capsule"];
+  datagram [label="Keep the stream open\nDo not race FIN with the datagram"];
+  wait [label="Allow up to 250 ms for forwarding\nStop early on owner cancel or proxy close", fillcolor="#fff1ce", color="#c28c24"];
+  done [label="Outer QUIC ends  ·  ProxyClosed()\nNo origin delivery guarantee", fillcolor="#e0edff", color="#5281be"];
+  event -> keep [label=" JSONL caller"];
+  event -> local [label=" Origin connection"];
+  event -> abort [label=" Client canceled"];
+  local -> capsule [label=" Yes, capsules"];
+  local -> datagram [label=" Yes, datagrams"];
+  local -> abort [label=" Error or remote close"];
+  capsule -> wait [label=" FIN queued"];
+  capsule -> abort [label=" Writer busy or error"];
+  datagram -> wait;
+  abort -> done;
+  wait -> done;
+}

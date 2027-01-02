@@ -43,6 +43,7 @@ type proxyRoute struct {
 	tlsConfig                *tls.Config
 	dialer                   net.Dialer
 	connectTimeout           time.Duration
+	capsuleOnly              bool
 	bypass                   []proxyRule
 }
 
@@ -69,6 +70,9 @@ func WithoutProxy[T any](c TypedClient[T]) (TypedClient[T], error) {
 	r.ownClient()
 	r.proxy = nil
 	r.proxyErr = nil
+	if r.pool != nil {
+		r.pool.connectUDP = nil
+	}
 	r.client.DialTimeout = r.directDial
 	return r, nil
 }
@@ -76,6 +80,12 @@ func WithoutProxy[T any](c TypedClient[T]) (TypedClient[T], error) {
 // configureProxy replaces any previous pool even on failure. The legacy
 // WithProxy signature has no error return, so a bad route must fail on use.
 func (r *client[T]) configureProxy(opts ProxyOptions) error {
+	if r.pool != nil && r.pool.version == HTTP3 {
+		// A TCP tunnel cannot carry QUIC. Never silently dial the origin.
+		r.ownClient()
+		r.proxyErr = errors.New("goyla: HTTP/3 requires a UDP-capable proxy")
+		return r.proxyErr
+	}
 	route, err := newProxyRoute(r._url, opts)
 	r.ownClient()
 	r.proxy = route

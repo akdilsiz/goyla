@@ -50,6 +50,7 @@ type client[T any] struct {
 	headers            http.Header
 	formats            formats
 	client             *fasthttp.Client
+	pool               *protocolPool
 	apiToken           string
 	apiSecret          string
 	insecureSkipVerify bool
@@ -114,6 +115,9 @@ func (r *client[T]) init(opts Options) {
 // Copy() shares the pool on purpose, but proxy/TLS changes must not leak into
 // the original or sibling copies.
 func (r *client[T]) ownClient() {
+	if r.pool != nil {
+		r.pool = &protocolPool{version: r.pool.version, owner: r.pool.owner, connectUDP: r.pool.connectUDP}
+	}
 	old := r.client
 	r.client = &fasthttp.Client{
 		ReadTimeout:         old.ReadTimeout,
@@ -141,6 +145,10 @@ func (r *client[T]) do(req *fasthttp.Request, resp *fasthttp.Response) error {
 		return err
 	}
 
+	if r.pool != nil {
+		return r.sendMultiplexed(req, resp)
+	}
+
 	// Read explicitly bounded replies from the wire rather than after buffering.
 	if r.formats.response != FormatDefault || r.formats.maxBytes > 0 || r.formats.acceptEncoding != "" {
 		resp.StreamBody = true
@@ -164,6 +172,7 @@ func (r *client[T]) copy() *client[T] {
 		customName:         r.customName,
 		fingerprint:        r.fingerprint,
 		client:             r.client,
+		pool:               r.pool,
 		apiToken:           r.apiToken,
 		apiSecret:          r.apiSecret,
 		insecureSkipVerify: r.insecureSkipVerify,
@@ -238,6 +247,9 @@ func (r *client[T]) certificateSetupFailed(method string, insecureSkipVerify boo
 
 // WithCertificateFile reads a DER certificate and configures standard TLS verification.
 func (r *client[T]) WithCertificateFile(reader io.Reader, insecureSkipVerify bool) (TypedClient[T], error) {
+	if r.pool != nil && insecureSkipVerify {
+		return nil, errors.New("goyla: HTTP/2 and HTTP/3 require TLS verification")
+	}
 	ir, err := io.ReadAll(reader)
 	if err != nil {
 		r.certificateSetupFailed("WithCertificateFile", insecureSkipVerify)
@@ -269,6 +281,9 @@ func (r *client[T]) WithCertificateFile(reader io.Reader, insecureSkipVerify boo
 
 // WithCertificate adds a DER certificate and configures standard TLS verification.
 func (r *client[T]) WithCertificate(raw []byte, insecureSkipVerify bool) (TypedClient[T], error) {
+	if r.pool != nil && insecureSkipVerify {
+		return nil, errors.New("goyla: HTTP/2 and HTTP/3 require TLS verification")
+	}
 	cert, err := x509.ParseCertificate(raw)
 	if err != nil {
 		r.certificateSetupFailed("WithCertificate", insecureSkipVerify)

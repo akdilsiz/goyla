@@ -2,6 +2,7 @@ package goyla
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -14,9 +15,9 @@ import (
 // Use Copy before changing a shared configuration. Do not reconfigure a
 // client while it is serving requests.
 type TypedClient[T any] interface {
-	// WithProxy routes subsequent requests through an HTTP, HTTPS, SOCKS5
-	// or SOCKS5H proxy. A nil or invalid URL makes subsequent requests fail
-	// instead of dialing directly. Use [WithProxyOptions] for immediate
+	// WithProxy routes HTTP/1.1 or HTTP/2 requests through an HTTP, HTTPS,
+	// SOCKS5 or SOCKS5H proxy. With HTTP/3 or a nil or invalid URL, subsequent
+	// requests fail rather than dialing directly. Use [WithProxyOptions] for immediate
 	// validation and [WithoutProxy] for an explicitly direct copy.
 	WithProxy(proxyURL *url.URL) TypedClient[T]
 
@@ -35,8 +36,9 @@ type TypedClient[T any] interface {
 	// WithCertificate trusts one additional DER-encoded X.509 certificate,
 	// not PEM text. Each call starts with a fresh system trust pool. It
 	// returns an error if parsing the certificate or loading the pool fails.
-	// Keep insecureSkipVerify false: true disables normal certificate chain
-	// and hostname verification, even if a separate pin is configured.
+	// Keep insecureSkipVerify false. Both certificate methods reject true
+	// for HTTP/2 and HTTP/3. On HTTP/1.1 it disables chain and hostname checks
+	// even if a separate pin is configured.
 	// If either certificate method fails while restoring verification, this
 	// client resumes verification with its previous roots and pin. Existing
 	// copies retain their own settings.
@@ -73,7 +75,8 @@ type TypedClient[T any] interface {
 	Binary(headers ...map[string]string) TypedClient[T]
 
 	// Post sends bytes, nil or a value encoded by [Options.RequestFormat].
-	// POST requests are not retried.
+	// Goyla does not retry POST. A multiplexed transport may recover when
+	// the request is known not to have been processed.
 	Post(path string, body interface{}) (*T, int, error)
 
 	// Query sends an RFC 10008 QUERY with a Content-Type supplied by the
@@ -143,6 +146,20 @@ func NewClientWithResponse[T any, L Logger](ctx context.Context, lgr L, verbose 
 		return nil, err
 	}
 
+	var pool *protocolPool
+	switch opts.HTTPVersion {
+	case 0, HTTP1:
+		// Preserve the existing fasthttp path and its lazy URL validation.
+		pool = nil
+	case HTTP2, HTTP3:
+		if u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+			return nil, errors.New("goyla: HTTP/2 and HTTP/3 require an HTTPS origin without userinfo or fragment")
+		}
+		pool = &protocolPool{version: opts.HTTPVersion, owner: ctx}
+	default:
+		return nil, errors.New("goyla: unsupported HTTP version")
+	}
+
 	// Keep the original logging scope when the logger supports it. WithIN
 	// returns the caller's logger type, not this package's Logger interface.
 	if scoped, ok := any(lgr).(interface{ WithIN(name, version string) L }); ok {
@@ -156,6 +173,7 @@ func NewClientWithResponse[T any, L Logger](ctx context.Context, lgr L, verbose 
 		copied:  false,
 		headers: make(http.Header),
 		formats: f,
+		pool:    pool,
 		_url:    u,
 		stats:   opts.Stats,
 	}

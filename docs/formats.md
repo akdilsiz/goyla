@@ -22,7 +22,8 @@ set headers only. To select codecs, use the `RequestFormat` and
 
 ## HTTP compression
 
-HTTP compression is opt-in in v0.8.0. Configure each direction independently.
+Goyla introduced opt-in HTTP compression in v0.8.0. Configure each direction
+independently.
 For example, to send gzip and accept four response codings:
 
 ```go
@@ -196,8 +197,9 @@ err := goyla.StreamJSONL[Event](ctx, client, "/events", func(event Event) error 
 })
 ```
 
-`StreamJSONL` sends a GET on a dedicated connection using the client's TLS,
-proxy, header and timeout settings. It overrides `Accept` for that request.
+`StreamJSONL` sends a GET using the client's TLS, proxy, header and timeout
+settings. HTTP/1.1 uses a dedicated connection. HTTP/2 and HTTP/3 use a
+separate stream on the client's pool. It overrides `Accept` for that request.
 A non-2xx status is an error and never reaches the callback. Callbacks run
 sequentially. The first error stops processing. Use `errors.Is` for callback
 errors. Records already delivered cannot be rolled back and are not replayed.
@@ -209,10 +211,10 @@ the full response, not to each record. Increase it for long-lived feeds.
 
 ## Limits and record boundaries
 
-- With `MaxResponseBytes` set to zero, explicit response formats and streams
-  have a 16 MiB limit, including line delimiters. `FormatDefault` has no
-  such cap unless `AcceptCompression` is enabled. Set a positive value to
-  limit all formats.
+- With `MaxResponseBytes` set to zero, explicit response formats, streams,
+  HTTP/2 and HTTP/3 use a 16 MiB limit, including line delimiters. Only
+  HTTP/1.1 with `FormatDefault` and no `AcceptCompression` has no such cap.
+  Set a positive value to limit all formats.
 - `MaxJSONLLineBytes` defaults to 1 MiB per record, excluding LF or CRLF.
   It applies to both JSONL requests and responses. Negative limits are errors.
 - One JSON value per line is required (UTF-8 by default). An empty line is

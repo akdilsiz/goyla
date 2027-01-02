@@ -211,7 +211,7 @@ failure returns `nil, -1, err`.
 - `Client` defaults to `goyla/<version>`, where `<version>` is `goyla.Version`.
   `WithCustomName("catalog")` changes it to `goyla/catalog/<version>`.
   `User-Agent` appends the operating system and architecture, for example
-  `goyla/catalog/0.8.0 (linux;amd64)`.
+  `goyla/catalog/0.9.0 (linux;amd64)`.
 
 ## Binary requests and MessagePack
 
