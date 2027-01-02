@@ -18,7 +18,7 @@ receive XML, JSON Lines and binary data, or stream JSON Lines one record at a
 time.
 
 HTTP/1.1 via [fasthttp](https://github.com/valyala/fasthttp) is the default.
-The development version also supports **HTTP/2** and **HTTP/3 over QUIC**,
+Goyla v0.9.0 adds opt-in **HTTP/2** and **HTTP/3 over QUIC**,
 including [MASQUE CONNECT-UDP](#masque-connect-udp) for proxied HTTP/3.
 
 Goyla v0.6.0 introduced [WebSocket sessions](#websocket-sessions) and
@@ -27,15 +27,16 @@ Goyla v0.6.0 introduced [WebSocket sessions](#websocket-sessions) and
 
 ## Install
 
-Requires **Go 1.27.1 or later**. Run this from your Go module directory:
+Requires **Go 1.27.1 or later**. To install the published v0.8.0 release,
+run this from your Go module directory:
 
 ```sh
 go get github.com/akdilsiz/goyla@v0.8.0
 ```
 
 The quickstart below works with v0.8.0. The HTTP/2, HTTP/3 and MASQUE
-examples require a checkout containing the new APIs; they are not part of
-v0.8.0.
+examples require v0.9.0. Until that release is published, use a checkout
+of this branch for those examples.
 
 ## Make a request
 

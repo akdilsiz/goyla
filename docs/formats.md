@@ -22,7 +22,8 @@ set headers only. To select codecs, use the `RequestFormat` and
 
 ## HTTP compression
 
-HTTP compression is opt-in in v0.8.0. Configure each direction independently.
+Goyla introduced opt-in HTTP compression in v0.8.0. Configure each direction
+independently.
 For example, to send gzip and accept four response codings:
 
 ```go
