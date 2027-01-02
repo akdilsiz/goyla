@@ -47,8 +47,24 @@ jobs:
             require_passes() {
               awk -v names="$*" '
                 /^--- PASS: / { passed[$3] = 1 }
-                /^[[:space:]]*--- SKIP: / { split($3, path, "/"); skipped[path[1]] = 1 }
-                /^(--- FAIL:|FAIL|ok[[:space:]]|coverage:)/ { print }
+                /^[[:space:]]*--- SKIP: / {
+                  split($3, path, "/"); skipped[path[1]] = 1
+                  print "Skipped:", $3
+                }
+                /^[[:space:]]*--- FAIL: / { print "Failed:", $3; failed = 1 }
+                # Report the source and a fixed reason, not raw URLs, payloads or errors.
+                match($0, /[[:alnum:]_-]+_test[.]go:[0-9]+:/) {
+                  location = substr($0, RSTART, RLENGTH)
+                  reason = "test diagnostic"
+                  if ($0 ~ /cannot assign requested address/) reason = "address unavailable"
+                  else if ($0 ~ /address family not supported/) reason = "address family unsupported"
+                  else if ($0 ~ /address already in use/) reason = "address in use"
+                  else if ($0 ~ /deadline exceeded|i\/o timeout/) reason = "timeout"
+                  else if ($0 ~ /IPv6 UDP loopback unavailable/) reason = "IPv6 UDP loopback unavailable"
+                  else if ($0 ~ /localhost has no second loopback address/) reason = "no second loopback address"
+                  print location, reason
+                }
+                /^(FAIL|ok[[:space:]]|coverage:)/ { print }
                 END {
                   n = split(names, required)
                   if (!n) exit 1
@@ -73,7 +89,8 @@ jobs:
             go test -mod=readonly -count=1 -v -covermode=set -coverpkg="$library" \
               -coverprofile="$results/root.out" ./... | require_passes \
                 TestDialBudget TestProxyDialRetryClassification TestWinSockRetryCodes \
-                TestProxyNegotiationWriteErrors TestSocketQueueAdmission TestSocketQueueTransportFailure
+                TestProxyNegotiationWriteErrors TestSocketQueueAdmission TestSocketQueueTransportFailure \
+                TestQUICAddressSelection
             cd test || exit 1
             go test -mod=readonly -count=1 -v -covermode=set -coverpkg="$library" \
               -coverprofile="$results/external.out" ./... | require_passes \

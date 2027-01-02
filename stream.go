@@ -36,8 +36,12 @@ func StreamJSONL[E, T any](ctx context.Context, c TypedClient[T], path string, y
 
 	stream := base.copy()
 	stream.ctx = ctx
-	stream.ownClient()
-	stream.bindStreamDial(ctx)
+	if stream.pool == nil {
+		// HTTP/1 cancellation closes its socket. HTTP/2 and HTTP/3 cancel
+		// only the request stream and must keep sibling streams alive.
+		stream.ownClient()
+		stream.bindStreamDial(ctx)
+	}
 	req := fasthttp.AcquireRequest()
 	defer fasthttp.ReleaseRequest(req)
 	resp := fasthttp.AcquireResponse()
@@ -47,7 +51,9 @@ func StreamJSONL[E, T any](ctx context.Context, c TypedClient[T], path string, y
 		return err
 	}
 	req.Header.Set(fasthttp.HeaderAccept, FormatJSONL.mediaType())
-	req.SetConnectionClose()
+	if stream.pool == nil {
+		req.SetConnectionClose()
+	}
 	resp.StreamBody = true
 
 	err := stream.do(req, resp)

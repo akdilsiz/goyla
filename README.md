@@ -8,13 +8,18 @@
 
 [Requests and responses](docs/requests.md) ·
 [Formats and streaming](docs/formats.md) ·
+[HTTP/2 and HTTP/3](#http2-and-http3-over-quic) ·
 [Transport and TLS](docs/transport.md) ·
 [WebSockets](docs/websocket.md) · [Benchmarks](#benchmarks)
 
-Goyla is a Go HTTP client built on [fasthttp](https://github.com/valyala/fasthttp).
-Decode just the `data` field of a JSON response or model the entire response
-with Go generics. Send and receive XML, JSON Lines and binary data, or stream
-JSON Lines one record at a time.
+Goyla is an HTTP and WebSocket client for Go. Decode just the `data` field
+of a JSON response or model the entire response with Go generics. Send and
+receive XML, JSON Lines and binary data, or stream JSON Lines one record at a
+time.
+
+HTTP/1.1 via [fasthttp](https://github.com/valyala/fasthttp) is the default.
+Goyla v0.9.0 adds opt-in **HTTP/2** and **HTTP/3 over QUIC**,
+including [MASQUE CONNECT-UDP](#masque-connect-udp) for proxied HTTP/3.
 
 Goyla v0.6.0 introduced [WebSocket sessions](#websocket-sessions) and
 [HTTP QUERY](#http-query). In v0.7.0, you can configure
@@ -22,11 +27,15 @@ Goyla v0.6.0 introduced [WebSocket sessions](#websocket-sessions) and
 
 ## Install
 
-Requires **Go 1.27.1 or later**. Run this from your Go module directory:
+Requires **Go 1.27.1 or later**. Once v0.9.0 is published, run this from
+your Go module directory:
 
 ```sh
-go get github.com/akdilsiz/goyla@v0.8.0
+go get github.com/akdilsiz/goyla@v0.9.0
 ```
+
+The examples below target v0.9.0, including HTTP/2, HTTP/3 and MASQUE.
+Until the release is published, use a local checkout of this branch.
 
 ## Make a request
 
@@ -93,7 +102,87 @@ concurrent request. Copies share the connection pool but have independent
 headers. For a bare object, an array or a different response envelope, use
 `NewClientWithResponse[T]` to decode the entire body into `T`.
 
+## HTTP/2 and HTTP/3 over QUIC
+
+Choose the protocol when you create the client. The same choice applies to
+`Get`, `Post`, `Ping`, `Query` and `StreamJSONL`. Goyla does not switch to a
+lower protocol if negotiation fails or UDP is blocked.
+
+| `Options.HTTPVersion` | Transport | Proxy route |
+| --- | --- | --- |
+| Zero or `goyla.HTTP1` | HTTP/1.1 over TCP, with or without TLS | Direct, HTTP(S) CONNECT or SOCKS5/5H |
+| `goyla.HTTP2` | HTTPS over TCP with `h2` | Direct or the same TCP tunnels as HTTP/1.1 |
+| `goyla.HTTP3` | HTTPS over QUIC/UDP with TLS 1.3 and `h3` | Direct or explicit MASQUE CONNECT-UDP |
+
+For example, pass an HTTPS origin and a lifecycle context to this helper.
+Use `goyla.HTTP2` instead of `goyla.HTTP3` to require HTTP/2. The plain HTTP
+server in the quickstart is not an HTTP/2 or HTTP/3 endpoint.
+
+```go
+// newHTTP3Client creates a reusable client. The caller owns the context.
+func newHTTP3Client(ctx context.Context, logger goyla.Logger, origin string) (goyla.Client, error) {
+	return goyla.NewClientWithOptions(ctx, logger, false, origin, goyla.Options{
+		HTTPVersion: goyla.HTTP3,
+		DialTimeout: 3 * time.Second,
+		ReadTimeout: 10 * time.Second,
+	})
+}
+```
+
+- HTTP/3 starts with QUIC v1 and can negotiate v2 before sending the HTTP
+  request. Goyla uses a full handshake, not 0-RTT. Both HTTP/2 and HTTP/3
+  require certificate and hostname verification. A pin adds a check; it
+  does not replace either one.
+- Reuse the client across requests. Concurrent requests can share a
+  connection on separate streams. Cancel an individual `StreamJSONL` context
+  to stop that stream, or cancel the client context to stop all its copies.
+- `MaxResponseBytes` defaults to 16 MiB for HTTP/2 and HTTP/3, including
+  the default JSON model. For long feeds, set `ReadTimeout` for the whole
+  response, not the interval between records.
+
+See [protocol selection](docs/transport.md#choose-an-http-version) and
+[deadlines, GOAWAY and retries](docs/transport.md#deadlines-and-retries).
+
+### MASQUE CONNECT-UDP
+
+Use `WithConnectUDP` to create a separately pooled HTTP/3 client. Pass the
+HTTPS authority of a MASQUE proxy that supports Extended CONNECT and the
+standard CONNECT-UDP path. This helper uses `net/url` and sends a HEAD
+request only through the tunnel:
+
+```go
+// pingThroughMASQUE checks the origin, not just the proxy handshake.
+func pingThroughMASQUE(client goyla.Client, proxyURL *url.URL) (int, error) {
+	tunneled, err := goyla.WithConnectUDP(client, goyla.ConnectUDPOptions{
+		URL:         proxyURL,
+		CapsuleOnly: true,
+	})
+	if err != nil {
+		return -1, err
+	}
+	_, status, err := tunneled.Ping("/health")
+	return status, err
+}
+```
+
+The example opts into capsules for a constrained path. Omit `CapsuleOnly`
+to prefer HTTP Datagrams when negotiated. Capsules can span multiple outer
+packets, but loss can delay later packets on the same stream. Goyla does not
+change modes after a failure or bypass the proxy. Proxy TLS and origin TLS
+are verified separately. For repeated calls, create the tunneled client once.
+
+At IP MTU 1280, our local IPv4 and IPv6 tests passed with `CapsuleOnly: true`
+where the default datagram path failed. The [MTU guide](docs/http3-mtu.md)
+shows the packet budgets and loopback results through MTU 9000. A jumbo
+network MTU does not mean Goyla sends 9000-byte QUIC packets. See also
+[tunnel setup](docs/transport.md#http3-over-connect-udp) and
+[tunnel shutdown](docs/transport.md#how-a-connect-udp-tunnel-closes).
+
 ## WebSocket sessions
+
+WebSocket upgrades still use HTTP/1.1 regardless of `HTTPVersion`. A
+CONNECT-UDP client rejects the upgrade rather than opening a direct TCP
+connection. Use a separate client with an appropriate TCP route.
 
 Use `goyla.DialWebSocket(ctx, client, "/events", opts)` with a client created
 by Goyla. An HTTPS base URL opens WSS; HTTP opens WS. The session uses the
@@ -141,8 +230,9 @@ Goyla does not substitute GET or POST.
 - `client.Ping(nil)` sends HTTP HEAD to the base URL, including its path.
   `client.Ping("/health")` appends `/health`. Check the returned status and
   error; the client does not retry HEAD as GET.
-- Configure an HTTP, HTTPS, SOCKS5 or SOCKS5H proxy with `Options.Proxy` or
-  `WithProxyOptions`. Environment-based proxy selection is opt-in.
+- For HTTP/1.1 and HTTP/2, configure an HTTP, HTTPS, SOCKS5 or SOCKS5H proxy
+  with `Options.Proxy` or `WithProxyOptions`. Environment-based selection is
+  opt-in. HTTP/3 rejects these TCP settings; use [CONNECT-UDP](#masque-connect-udp).
 
 Use named fields in `Options` literals.
 
@@ -153,7 +243,9 @@ Use named fields in `Options` literals.
 | Send JSON or bytes, add headers, interpret errors and empty bodies | [Requests and responses](docs/requests.md) |
 | Send a read-only query with a body | [HTTP QUERY](docs/requests.md#send-an-http-query) |
 | Exchange messages, configure queues and handle disconnects | [WebSockets](docs/websocket.md) |
-| Set deadlines, tune the pool, use a proxy or pin a certificate | [Transport and TLS](docs/transport.md) |
+| Choose HTTP/1.1, HTTP/2 or HTTP/3, set deadlines or pin a certificate | [Transport and TLS](docs/transport.md) |
+| Route HTTP/3 through a MASQUE proxy | [CONNECT-UDP](docs/transport.md#http3-over-connect-udp) |
+| Diagnose QUIC packet sizes on VPNs and jumbo-frame networks | [HTTP/3 and path MTU](docs/http3-mtu.md) |
 | Choose a format or charset, limit response size or stream records | [Formats and streaming](docs/formats.md) |
 
 ## Benchmarks
@@ -161,7 +253,8 @@ Use named fields in `Options` literals.
 These are local measurements, not latency guarantees. Each number is the
 median of five runs on Linux amd64, Go 1.27.5, AMD Ryzen 7 PRO 8840HS, with
 `GOMAXPROCS=4`. The client and test server ran in the same process over
-loopback without TLS. Allocations include both sides, not peak memory.
+loopback without TLS. These are not HTTP/2 or HTTP/3 measurements.
+Allocations include both sides, not peak memory.
 
 ### HTTP, JSON Lines and WebSockets
 

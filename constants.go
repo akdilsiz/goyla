@@ -3,7 +3,7 @@ package goyla
 import "time"
 
 // Version identifies the library in request headers and logger scopes.
-const Version = "0.8.0"
+const Version = "0.9.0"
 
 const (
 	clientName   = "goyla"
