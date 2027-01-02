@@ -18,10 +18,12 @@ import (
 	"net/url"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/akdilsiz/goyla"
+	"github.com/klauspost/compress/zstd"
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 	"github.com/stretchr/testify/assert"
@@ -87,17 +89,38 @@ func serveProtocolHTTP3(t *testing.T, udp net.PacketConn, config *tls.Config, ha
 	})
 }
 
+// hasUDP6Loopback probes the actual socket, not just a localhost record.
+// Unexpected errors such as descriptor exhaustion must fail the test.
+func hasUDP6Loopback(t *testing.T) bool {
+	t.Helper()
+	probe, err := net.ListenPacket("udp6", "[::1]:0")
+	unsupported := errors.Is(err, syscall.EAFNOSUPPORT) || errors.Is(err, syscall.EPROTONOSUPPORT)
+	if unsupported || errors.Is(err, syscall.EADDRNOTAVAIL) {
+		return false
+	}
+	require.NoError(t, err)
+	require.NoError(t, probe.Close())
+	return true
+}
+
 // TestHTTP3ResolvedOrigin exercises the public client with a DNS-only
 // certificate. Neither dialing another IP nor pinning may change the SNI.
 func TestHTTP3ResolvedOrigin(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	ips, err := net.DefaultResolver.LookupIPAddr(ctx, "localhost")
+	resolved, err := net.DefaultResolver.LookupIPAddr(ctx, "localhost")
 	require.NoError(t, err)
-	require.NotEmpty(t, ips)
-	for _, addr := range ips {
+	// Some containers list ::1 even when no UDP6 socket can bind it.
+	// Keep the hostname, trust and pin cases active on the available family.
+	ipv6 := hasUDP6Loopback(t)
+	var ips []net.IPAddr
+	for _, addr := range resolved {
 		require.True(t, addr.IP.IsLoopback(), "localhost must resolve only to loopback")
+		if ipv6 || addr.IP.To4() != nil {
+			ips = append(ips, addr)
+		}
 	}
+	require.NotEmpty(t, ips)
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	leaf := &x509.Certificate{
@@ -338,6 +361,9 @@ func TestHTTP3QUICVersions(t *testing.T) {
 			{"capsule-v2-to-v2", []quic.Version{quic.Version2}, quic.Version2, quic.Version2, false},
 		} {
 			t.Run(family.name+"/"+tc.name, func(t *testing.T) {
+				if family.name == "IPv6" && !hasUDP6Loopback(t) {
+					t.Skip("IPv6 UDP loopback unavailable")
+				}
 				ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 				defer cancel()
 				var hits, tunnels atomic.Int32
@@ -636,6 +662,45 @@ func TestHTTPProtocolResponses(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestHTTP3ZstdWindow distinguishes the decoder memory budget from the wire
+// size. Both frames have the same one-byte body and fit the HTTP byte limit.
+func TestHTTP3ZstdWindow(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	base, der := protocolServer(t, goyla.HTTP3, func(w http.ResponseWriter, r *http.Request) {
+		h := zstd.Header{WindowSize: 1 << 10}
+		if r.URL.Path == "/large-window" {
+			h.WindowSize = 16 << 20
+		}
+		frame, err := h.AppendTo(nil)
+		if !assert.NoError(t, err) {
+			return
+		}
+		// Last raw block with length one, followed by its payload.
+		frame = append(frame, 9, 0, 0, 42)
+		assert.Less(t, len(frame), 1024)
+		w.Header().Set(contentHeader, binaryType)
+		w.Header().Set(fasthttp.HeaderContentEncoding, string(goyla.CompressionZstd))
+		_, err = w.Write(frame)
+		assert.NoError(t, err)
+	})
+	c, err := goyla.NewClientWithResponse[[]byte](ctx, testLogger{}, false, base, goyla.Options{
+		HTTPVersion: goyla.HTTP3, ResponseFormat: goyla.FormatBinary,
+		AcceptCompression: []goyla.Compression{goyla.CompressionZstd}, MaxResponseBytes: 1024,
+	})
+	require.NoError(t, err)
+	c, err = c.WithCertificate(der, false)
+	require.NoError(t, err)
+	got, status, err := c.Get("/large-window")
+	require.ErrorIs(t, err, fasthttp.ErrBodyTooLarge)
+	assert.Nil(t, got)
+	assert.Equal(t, -1, status)
+	got, status, err = c.Get("/small-window")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status)
+	assert.Equal(t, &[]byte{42}, got)
 }
 
 // TestHTTPProtocolCharsetLimits checks byte boundaries before conversion to

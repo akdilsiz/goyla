@@ -273,6 +273,9 @@ func TestConnectUDPCapsuleOnly(t *testing.T) {
 		{"IPv4", "127.0.0.1:0"}, {"IPv6", "[::1]:0"},
 	} {
 		t.Run(family.name, func(t *testing.T) {
+			if family.name == "IPv6" && !hasUDP6Loopback(t) {
+				t.Skip("IPv6 UDP loopback unavailable")
+			}
 			ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
 			defer cancel()
 			var hits, tunnels atomic.Int32
@@ -373,8 +376,16 @@ func TestConnectUDP(t *testing.T) {
 				assert.Empty(t, r.Header.Get(proxyAuthHeader))
 				relayTestUDP(t, w, r, target, datagrams)
 			})
+			// The request trace must identify the inner target, not the proxy.
+			var selected atomic.Int32
+			trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+				selected.Add(1)
+				assert.Equal(t, "udp", info.Conn.RemoteAddr().Network())
+				assert.Equal(t, origin.Host, info.Conn.RemoteAddr().String())
+			}}
 			stats := &goyla.ConnStats{}
-			c, err := goyla.NewClientWithOptions(ctx, testLogger{}, false, base, goyla.Options{HTTPVersion: goyla.HTTP3, Stats: stats})
+			c, err := goyla.NewClientWithOptions(httptrace.WithClientTrace(ctx, trace), testLogger{}, false, base,
+				goyla.Options{HTTPVersion: goyla.HTTP3, Stats: stats})
 			require.NoError(t, err)
 			c, err = c.WithCertificate(der, false)
 			require.NoError(t, err)
@@ -389,6 +400,7 @@ func TestConnectUDP(t *testing.T) {
 				assert.True(t, got.GetSuccess())
 			}
 			require.Equal(t, int32(2), hits.Load())
+			require.Equal(t, int32(2), selected.Load())
 			require.Equal(t, int32(1), tunnels.Load())
 			assert.Equal(t, int64(1), stats.Opened())
 			assert.Equal(t, int64(1), stats.ProxyOpened())
@@ -922,6 +934,62 @@ func TestConnectUDPDialBudget(t *testing.T) {
 	}
 }
 
+// TestConnectUDPRequiresExtendedConnect verifies that a plain H3 server
+// cannot receive a CONNECT request before it enables Extended CONNECT.
+func TestConnectUDPRequiresExtendedConnect(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	tcp := httptest.NewTLSServer(http.NotFoundHandler())
+	roots := x509.NewCertPool()
+	roots.AddCert(tcp.Certificate())
+	cfg := http3.ConfigureTLSConfig(&tls.Config{Certificates: tcp.TLS.Certificates, MinVersion: tls.VersionTLS13})
+	tcp.Close()
+	ln, err := quic.ListenAddr("127.0.0.1:0", cfg, &quic.Config{MaxIdleTimeout: 3 * time.Second})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, ln.Close()) })
+	result := make(chan error, 1)
+	go func() {
+		conn, err := ln.Accept(ctx)
+		if err != nil {
+			result <- err
+			return
+		}
+		defer func() { _ = conn.CloseWithError(0, "") }() // A client refusal normally closes first.
+		control, err := conn.OpenUniStreamSync(ctx)
+		if err == nil {
+			// Control stream, SETTINGS frame, zero-length settings payload.
+			_, err = control.Write([]byte{0, 4, 0})
+		}
+		if err != nil {
+			result <- err
+			return
+		}
+		_, err = conn.AcceptStream(ctx)
+		var closed *quic.ApplicationError
+		if errors.As(err, &closed) && closed.Remote {
+			result <- nil
+			return
+		}
+		result <- errors.New("expected the peer to close without sending CONNECT")
+	}()
+	c, err := goyla.NewClientWithOptions(ctx, testLogger{}, false, "https://127.0.0.1:443", goyla.Options{HTTPVersion: goyla.HTTP3})
+	require.NoError(t, err)
+	c, err = goyla.WithConnectUDP(c, goyla.ConnectUDPOptions{
+		URL: &url.URL{Scheme: "https", Host: ln.Addr().String()}, TLSConfig: &tls.Config{RootCAs: roots},
+	})
+	require.NoError(t, err)
+	_, status, err := c.Get("/blocked")
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, context.DeadlineExceeded)
+	assert.Equal(t, -1, status)
+	select {
+	case err := <-result:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal("proxy did not observe shutdown")
+	}
+}
+
 // TestConnectUDPAdmission distinguishes an invalid target from a proxy that
 // completes TLS but never grants credit for a CONNECT request stream.
 func TestConnectUDPAdmission(t *testing.T) {
@@ -936,10 +1004,13 @@ func TestConnectUDPAdmission(t *testing.T) {
 		handshakes.Add(1)
 		return nil
 	}
-	for _, port := range []string{"0", "65536", "443"} {
-		t.Run(port, func(t *testing.T) {
+	for _, tc := range []struct{ name, authority string }{
+		{"zero-port", "127.0.0.1:0"}, {"invalid-port", "127.0.0.1:65536"},
+		{"empty-label", "localhost...:443"}, {"no-credit", "127.0.0.1:443"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			stats := &goyla.ConnStats{}
-			c, err := goyla.NewClientWithOptions(ctx, testLogger{}, false, "https://127.0.0.1:"+port, goyla.Options{
+			c, err := goyla.NewClientWithOptions(ctx, testLogger{}, false, "https://"+tc.authority, goyla.Options{
 				HTTPVersion: goyla.HTTP3, Stats: stats, DialTimeout: 500 * time.Millisecond,
 			})
 			require.NoError(t, err)
@@ -947,7 +1018,7 @@ func TestConnectUDPAdmission(t *testing.T) {
 			require.NoError(t, err)
 			_, status, err := c.Get("/blocked")
 			require.Error(t, err)
-			if port == "443" {
+			if tc.name == "no-credit" {
 				require.ErrorIs(t, err, context.DeadlineExceeded)
 				assert.Equal(t, int32(1), handshakes.Load())
 			} else {

@@ -77,11 +77,14 @@ func dialQUICAddr(ctx context.Context, addr string, cfg *tls.Config, opts *quic.
 	if err != nil {
 		return nil, err
 	}
-	return dialQUICIPs(ctx, ips, port, cfg, opts)
+	return dialQUICIPs(ctx, ips, opts.HandshakeIdleTimeout, func(attempt context.Context, ip net.IPAddr) (*quic.Conn, error) {
+		return quic.DialAddr(attempt, net.JoinHostPort(ip.String(), port), cfg, opts)
+	})
 }
 
-// dialQUICIPs dials a resolved next hop without changing its TLS identity.
-func dialQUICIPs(ctx context.Context, ips []net.IPAddr, port string, cfg *tls.Config, opts *quic.Config) (*quic.Conn, error) {
+// dialQUICIPs shares the original deadline across resolved next hops. The
+// caller owns the port and TLS identity, which stay fixed across attempts.
+func dialQUICIPs(ctx context.Context, ips []net.IPAddr, timeout time.Duration, dial func(context.Context, net.IPAddr) (*quic.Conn, error)) (*quic.Conn, error) {
 	if len(ips) == 0 {
 		return nil, errors.New("goyla: no QUIC destination address")
 	}
@@ -90,16 +93,15 @@ func dialQUICIPs(ctx context.Context, ips []net.IPAddr, port string, cfg *tls.Co
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		addr := net.JoinHostPort(ips[0].String(), port)
 
 		// A silent address must leave time for the rest. Unused time stays
 		// in the original budget, including for the inner tunnel handshake.
-		budget := opts.HandshakeIdleTimeout
+		budget := timeout
 		if bounded {
 			budget = time.Until(deadline) / time.Duration(len(ips))
 		}
 		attempt, cancel := context.WithTimeout(ctx, budget)
-		conn, err := quic.DialAddr(attempt, addr, cfg, opts)
+		conn, err := dial(attempt, ips[0])
 		expired := errors.Is(attempt.Err(), context.DeadlineExceeded)
 		cancel()
 		if err == nil {
@@ -124,7 +126,7 @@ func dialQUICIPs(ctx context.Context, ips []net.IPAddr, port string, cfg *tls.Co
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return quic.DialAddr(ctx, net.JoinHostPort(ips[0].String(), port), cfg, opts)
+	return dial(ctx, ips[0])
 }
 
 // dialConnectUDP binds one outer connection to one origin QUIC connection.

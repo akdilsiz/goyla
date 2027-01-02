@@ -54,7 +54,11 @@ func TestQUICDialBoundaries(t *testing.T) {
 	if conn, err := dialQUICAddr(ctx, "127.0.0.1", cfg, opts); !errors.As(err, &addrErr) || conn != nil {
 		t.Errorf("missing port: got %T, want address error without a connection", err)
 	}
-	if conn, err := dialQUICIPs(ctx, nil, "443", cfg, opts); err == nil || conn != nil {
+	unexpected := func(context.Context, net.IPAddr) (*quic.Conn, error) {
+		t.Fatal("dial started without a usable address or live context")
+		return nil, context.Canceled
+	}
+	if conn, err := dialQUICIPs(ctx, nil, time.Second, unexpected); err == nil || conn != nil {
 		t.Error("an empty DNS answer must not produce a connection")
 	}
 
@@ -62,7 +66,7 @@ func TestQUICDialBoundaries(t *testing.T) {
 	stop()
 	ips := []net.IPAddr{{IP: net.IPv6loopback}, {IP: net.IPv4(127, 0, 0, 1)}}
 	for n := 1; n <= len(ips); n++ {
-		conn, err := dialQUICIPs(stopped, ips[:n], "443", cfg, opts)
+		conn, err := dialQUICIPs(stopped, ips[:n], time.Second, unexpected)
 		if !errors.Is(err, context.Canceled) || conn != nil {
 			t.Errorf("canceled dial with %d addresses: got %v, want cancellation", n, err)
 		}
@@ -160,8 +164,9 @@ func TestMultiplexedResponseOwnership(t *testing.T) {
 	}
 }
 
-// TestQUICAddressSelection supplies a deterministic resolver result rather
-// than modifying process-wide DNS. Only the IPv4 socket serves QUIC.
+// TestQUICAddressSelection maps two resolved candidates to separate IPv4
+// loopback ports, so even an IPv4-only runner must exercise both attempts.
+// The public HTTP/3 suite separately tests actual IPv6 sockets.
 func TestQUICAddressSelection(t *testing.T) {
 	tcp := httptest.NewTLSServer(http.NotFoundHandler())
 	roots := x509.NewCertPool()
@@ -173,11 +178,7 @@ func TestQUICAddressSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() }) // No active application streams.
-	_, port, err := net.SplitHostPort(ln.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	silent, err := net.ListenPacket("udp6", net.JoinHostPort("::1", port))
+	silent, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,14 +186,27 @@ func TestQUICAddressSelection(t *testing.T) {
 	v6, v4 := net.IPAddr{IP: net.IPv6loopback}, net.IPAddr{IP: net.IPv4(127, 0, 0, 1)}
 	cfg := &tls.Config{RootCAs: roots, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS13, NextProtos: []string{http3.NextProtoH3}}
 	opts := &quic.Config{HandshakeIdleTimeout: 3 * time.Second}
+	dial := func(ctx context.Context, ip net.IPAddr, config *tls.Config) (*quic.Conn, error) {
+		if ip.IP.Equal(v6.IP) {
+			return quic.DialAddr(ctx, silent.LocalAddr().String(), config, opts)
+		}
+		return quic.DialAddr(ctx, ln.Addr().String(), config, opts)
+	}
 	t.Run("unresponsive-first", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
 		defer cancel()
-		conn, err := dialQUICIPs(ctx, []net.IPAddr{v6, v4}, port, cfg, opts)
+		var attempts []string
+		conn, err := dialQUICIPs(ctx, []net.IPAddr{v6, v4}, opts.HandshakeIdleTimeout, func(attempt context.Context, ip net.IPAddr) (*quic.Conn, error) {
+			attempts = append(attempts, ip.String())
+			return dial(attempt, ip, cfg)
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer func() { _ = conn.CloseWithError(0, "") }() // Test handshake only.
+		if len(attempts) != 2 || attempts[0] != v6.String() || attempts[1] != v4.String() {
+			t.Fatal("expected the silent candidate followed by the responding candidate")
+		}
 		if conn.RemoteAddr().String() != ln.Addr().String() {
 			t.Error("did not select the responding address")
 		}
@@ -207,7 +221,12 @@ func TestQUICAddressSelection(t *testing.T) {
 		defer cancel()
 		untrusted := cfg.Clone()
 		untrusted.RootCAs = x509.NewCertPool()
-		_, err := dialQUICIPs(ctx, []net.IPAddr{v4, v6}, port, untrusted, opts)
+		_, err := dialQUICIPs(ctx, []net.IPAddr{v4, v6}, opts.HandshakeIdleTimeout, func(attempt context.Context, ip net.IPAddr) (*quic.Conn, error) {
+			if !ip.IP.Equal(v4.IP) {
+				t.Fatal("trust failure must not advance to the other address")
+			}
+			return dial(attempt, ip, untrusted)
+		})
 		var unknown x509.UnknownAuthorityError
 		if !errors.As(err, &unknown) {
 			t.Errorf("expected untrusted peer error, got %T", err)
