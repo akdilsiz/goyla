@@ -71,6 +71,9 @@ func DialWebSocket[T any](ctx context.Context, c TypedClient[T], path string, op
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if base.pool != nil && base.pool.connectUDP != nil {
+		return nil, errors.New("goyla: WebSocket requires a TCP route, not CONNECT-UDP")
+	}
 	if opts.HandshakeTimeout < 0 || opts.PingInterval < 0 || opts.PongTimeout < 0 {
 		return nil, errors.New("goyla: negative WebSocket timeout")
 	}
