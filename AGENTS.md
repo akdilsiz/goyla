@@ -1,8 +1,8 @@
 # Working on Goyla
 
 These instructions apply to the entire `github.com/akdilsiz/goyla` repository.
-Goyla is a Go HTTP and WebSocket client built on `fasthttp`. Keep the library
-usable from a standalone checkout without private dependencies or local paths.
+Goyla is a Go HTTP and WebSocket client. Keep the library usable from a
+standalone checkout without private dependencies or local paths.
 
 ## Before making changes
 
@@ -22,7 +22,7 @@ usable from a standalone checkout without private dependencies or local paths.
 | --- | --- | --- |
 | Constructors, options and requests | `typed.go`, `options.go`, `client.go`, `response.go` | [Requests](docs/requests.md) |
 | Codecs and incremental reads | `format.go`, `charset.go`, `jsonl.go`, `stream.go` | [Formats and streaming](docs/formats.md) |
-| Connections, TLS and proxies | `transport.go`, `certificate.go`, `proxy*.go` | [Transport and TLS](docs/transport.md) |
+| HTTP versions, TLS and proxies | `transport.go`, `protocol.go`, `connect_udp.go`, `certificate.go`, `proxy*.go` | [Transport and TLS](docs/transport.md) |
 | WebSocket sessions and reconnects | `websocket.go`, `websocket_messages.go` | [WebSockets](docs/websocket.md) |
 | Write ownership and queue limits | `websocket_queue.go`, `websocket_queue_test.go` | [Writer algorithm](docs/websocket-writer.md) |
 
@@ -51,6 +51,11 @@ of the library module.
 
 - Validate the origin before attaching headers. Never forward proxy credentials
   to the target or fall back to a direct connection after a proxy failure.
+- Preserve the HTTP/1.1 default. For HTTP/2 and HTTP/3, verify ALPN at the
+  test peer and check that canceling a stream leaves siblings usable. Never
+  downgrade a forced protocol or route QUIC around a configured proxy.
+  Test CONNECT-UDP with a fixed loopback destination, both H3 carriers and
+  separate proxy and origin verification. Never route a TCP upgrade around it.
 - Keep proxy TLS and target TLS separate. Pinning supplements certificate and
   hostname verification; it does not replace either check.
 - Never log credentials, request URLs, payloads or raw transport errors.

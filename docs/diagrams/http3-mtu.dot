@@ -1,0 +1,31 @@
+// Source: http3-mtu.dot. Guide: ../http3-mtu.md.
+digraph HTTP3MTU {
+  graph [bgcolor="#f8fafc", pad=0.24, nodesep=0.32, ranksep=0.32, labelloc=t,
+         label="HTTP/3  /  Which hop limits the reply?\n ", fontname="DejaVu Sans Bold", fontsize=15, fontcolor="#102d47"];
+  node [shape=box, style="rounded,filled", margin="0.14,0.10", color="#94a9c0", fillcolor="white",
+        fontcolor="#102d47", fontname="DejaVu Sans", fontsize=11];
+  edge [color="#536d84", fontcolor="#334e68", fontname="DejaVu Sans", fontsize=10, arrowsize=0.7];
+  client [label="Goyla  ·  HTTP/3\nUse the selected route", fillcolor="#163956", fontcolor="white", color="#163956"];
+  direct [label="One path to the origin\nQUIC v1 or v2"];
+  outer [label="Verify proxy TLS  ·  Open CONNECT-UDP\nCapsuleOnly disables datagram negotiation",fillcolor="#e0edff", color="#5281be"];
+  send [label="Client to proxy  ·  Can the inner Initial fit?\nCheck the negotiated carrier",fillcolor="#fff1ce",color="#c28c24"];
+  outgoing [label="Local datagram size error\nNo origin HTTP request",fillcolor="#ffe5de",color="#c97159"];
+  inner [label="Proxy to origin  ·  UDP relay\nInner QUIC authenticates the origin"];
+  reply [label="Proxy receives an origin packet\nWhich return carrier is available?",fillcolor="#fff1ce",color="#c28c24"];
+  small [label="HTTP Datagram\nOne complete UDP payload"];
+  capsule [label="DATAGRAM capsule\nSame CONNECT stream"];
+  stop [label="Packet cannot be relayed\nNo direct retry",fillcolor="#ffe5de",color="#c97159"];
+  receive [label="Goyla receives the complete packet\nOrigin QUIC connection processes the reply",fillcolor="#d7f5e9",color="#21846c"];
+  client -> direct [label=" Direct"];
+  client -> outer [label=" MASQUE"];
+  direct -> receive [label=" Direct reply"];
+  outer -> send [label=" Tunnel accepted"];
+  send -> inner [label=" Fits or capsule only"];
+  send -> outgoing [label=" Datagram too large"];
+  inner -> reply [label=" Return path"];
+  reply -> small [label=" Negotiated and fits"];
+  reply -> capsule [label=" Capsule only or mixed reply"];
+  reply -> stop [label=" Too large, no alternative"];
+  small -> receive;
+  capsule -> receive;
+}

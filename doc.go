@@ -1,5 +1,7 @@
-// Package goyla sends HTTP requests through a reusable fasthttp client
-// and decodes JSON, JSON Lines, XML or binary replies into Go values.
+// Package goyla sends HTTP requests and decodes JSON, JSON Lines, XML or
+// binary replies into Go values. The default is HTTP/1.1 via fasthttp.
+// Set [Options.HTTPVersion] to [HTTP2] or [HTTP3] for verified HTTPS over
+// TCP or QUIC respectively. Neither mode falls back to another protocol.
 //
 // # Choosing a response model
 //
@@ -65,11 +67,11 @@
 // Configure the client once. Use a copy for per-request headers, credentials
 // or response destinations. Copies initially share the connection pool and
 // context. A context deadline applies to all requests, not afresh to each
-// one. Cancellation before dispatch prevents the request; cancellation alone
-// does not interrupt an ordinary in-flight request. [StreamJSONL] also
-// interrupts connected reads on cancellation. Use [Options] for I/O timeouts.
+// one. Cancellation interrupts HTTP/2 and HTTP/3 requests and [StreamJSONL]
+// reads. For ordinary HTTP/1.1 requests it prevents dispatch but does not
+// interrupt in-flight I/O. Use [Options] for I/O timeouts.
 //
-// Get, Ping (HTTP HEAD), Put and Query are eligible for automatic retries
+// On HTTP/1.1, Get, Ping (HTTP HEAD), Put and Query are eligible for retries
 // after retryable connection failures. Timeouts and HTTP status codes do not
 // trigger retries. A failed write may still have reached the server.
 //
@@ -83,7 +85,10 @@
 // # Proxy routing
 //
 // By default no proxy is used and no proxy environment variables are read.
-// Set [Options.Proxy] at construction or use [WithProxyOptions] to configure
+// HTTP/3 rejects TCP proxy settings. Use [WithConnectUDP] for a dedicated
+// HTTP/3 MASQUE route. This copy cannot perform a TCP WebSocket upgrade.
+// For HTTP/1.1 or HTTP/2, set
+// [Options.Proxy] at construction or use [WithProxyOptions] to configure
 // a separate client copy. [ProxyOptions.FromEnvironment] opts in to HTTP_PROXY,
 // HTTPS_PROXY and NO_PROXY. Explicit bypasses and [WithoutProxy] allow direct
 // connections; a failed negotiation never falls back to direct dialing.
