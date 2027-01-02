@@ -27,16 +27,15 @@ Goyla v0.6.0 introduced [WebSocket sessions](#websocket-sessions) and
 
 ## Install
 
-Requires **Go 1.27.1 or later**. To install the published v0.8.0 release,
-run this from your Go module directory:
+Requires **Go 1.27.1 or later**. Once v0.9.0 is published, run this from
+your Go module directory:
 
 ```sh
-go get github.com/akdilsiz/goyla@v0.8.0
+go get github.com/akdilsiz/goyla@v0.9.0
 ```
 
-The quickstart below works with v0.8.0. The HTTP/2, HTTP/3 and MASQUE
-examples require v0.9.0. Until that release is published, use a checkout
-of this branch for those examples.
+The examples below target v0.9.0, including HTTP/2, HTTP/3 and MASQUE.
+Until the release is published, use a local checkout of this branch.
 
 ## Make a request
 
